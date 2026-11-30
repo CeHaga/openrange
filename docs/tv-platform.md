@@ -18,8 +18,8 @@ Evidence: `notes/archive/achados-2026-11.md` (grep by time, e.g. `18:53`).
   at all: the store and everything else fail with a network error (TV check 2026-11-16).
 - **DNS setup (recommended):** router DHCP DNS1 = PC, DNS2 = 1.1.1.1, TV network on automatic (TV check
   2026-11-16, Vivo Fibra router): with the service up the store button always opens our launcher (the TV sticks
-  to DNS1); with it stopped the original store opens and other devices keep browsing. Other devices hit firewalld's
-  reject on :53 (port opened only for the TV IP) and use DNS2. Needs fixed IPs for PC and TV (DHCP reservation).
+  to DNS1); with it stopped the original store opens and other devices keep browsing. Other devices get REFUSED
+  from the DNS (only `rede.tv_ip`, the PC and 127.0.0.1 are answered; with firewalld also a reject on :53) and use DNS2. Needs fixed IPs for PC and TV (DHCP reservation).
 - DIAL 2.2 at `http://<TV_IP>:56789/apps/` (YouTube, Netflix only). SSDP `quick_ssdp/1.1`.
 - The TV does **not answer ICMP ping** even when on; TCP 56789 (DIAL) does → used as the "TV is on" probe.
 

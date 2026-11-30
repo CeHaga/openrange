@@ -35,7 +35,7 @@ class Redirects:
     """Redirects and upstreams from config/openrange.json; re-read when the file changes."""
 
     def __init__(self, ip):
-        self.ip, self.mtime, self.dominios = ip, None, set()
+        self.ip, self.mtime, self.dominios, self.tv_ip = ip, None, set(), ""
         self.trava = threading.Lock()
 
     def atuais(self):
@@ -55,9 +55,16 @@ class Redirects:
                 for problema in cfg["_problemas"]:
                     print(f"dns: recusado — {problema}", file=sys.stderr)
                 self.dominios = set(cfg["redirects"])
+                self.tv_ip = cfg["rede"].get("tv_ip", "")
                 UPSTREAMS = [(h, 53) for h in cfg["dns"]["upstreams"]] or UPSTREAMS
                 print(f"dns: redirects → {self.ip}: {', '.join(sorted(self.dominios)) or 'nenhum'}", file=sys.stderr)
             return self.dominios
+
+    def permitido(self, cliente):
+        """Only the TV and this PC are answered. With DNS 1 = PC set on the router, every device in the house asks us;
+        the firewall rule (port 53 open only to the TV) blocks them only where firewalld runs."""
+        self.atuais()
+        return not self.tv_ip or cliente in (self.tv_ip, self.ip, "127.0.0.1")
 
     def alvo(self, nome):
         nome = nome.lower().rstrip(".")
@@ -97,6 +104,12 @@ def resposta_local(pacote, fim, tipo, ip):
     return pacote[:2] + struct.pack(">HHHHH", flags, 1, 0, 0, 0) + pergunta
 
 
+def resposta_recusada(pacote, fim):
+    """REFUSED (rcode 5): the client moves on to its next DNS server (DNS 2 on the router) at once."""
+    rd = struct.unpack(">H", pacote[2:4])[0] & 0x0100
+    return pacote[:2] + struct.pack(">HHHHH", 0x8000 | rd | 0x0005, 1, 0, 0, 0) + pacote[12:fim]
+
+
 def repassar(pacote, tcp=False):
     for host, porta in UPSTREAMS:
         try:
@@ -134,6 +147,7 @@ class Servico:
         os.chmod(LOG, 0o644)
         self.trava = threading.Lock()
         self.clientes = {}          # client IP -> (time, last name asked): the control panel shows when the TV last used us
+        self.recusados = {}         # client IP -> last time a refusal was logged (one line per client per hour)
 
     def registrar(self, tipo, nome, cliente, extra=None):
         agora = datetime.datetime.now()
@@ -149,6 +163,12 @@ class Servico:
             _id, nome, tipo, fim = ler_pergunta(pacote)
         except (ValueError, IndexError, struct.error):
             return None
+        if not self.redirects.permitido(cliente):
+            agora = time.time()
+            if agora - self.recusados.get(cliente, 0) > 3600:
+                self.recusados[cliente] = agora
+                self.registrar(tipo, nome, cliente, f"recusado: {cliente} não é a TV (próximo aviso em 1 h)")
+            return resposta_recusada(pacote, fim)
         if self.redirects.alvo(nome):
             self.registrar(tipo, nome, cliente, f"config {nome} is {self.ip if tipo == 1 else 'NODATA'}")
             return resposta_local(pacote, fim, tipo, self.ip)
