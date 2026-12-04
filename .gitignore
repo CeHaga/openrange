@@ -19,3 +19,6 @@ config/dnsmasq.conf
 docs/ultimo-prompt.md
 # icons uploaded in the control panel (user data)
 config/icones/
+# apps installed from repositories by the control panel (tools/repos.py)
+apps-repos/
+config/repos.json

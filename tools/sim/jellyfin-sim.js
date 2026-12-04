@@ -36,17 +36,18 @@ const streams = [{ Index: 0, Type: 'Video', Codec: 'hevc', Width: 1920, Height: 
   { Index: 1, Type: 'Audio', Codec: 'ac3', DisplayTitle: 'Português AC3 5.1' }, { Index: 2, Type: 'Audio', Codec: 'dts', DisplayTitle: 'English DTS 5.1' },
   { Index: 3, Type: 'Subtitle', Codec: 'srt', DisplayTitle: 'Português SRT', Language: 'por', DeliveryMethod: 'External', DeliveryUrl: '/Videos/m1/ms1/Subtitles/3/0/Stream.vtt' },
   { Index: 4, Type: 'Subtitle', Codec: 'pgssub', DisplayTitle: 'English PGS', DeliveryMethod: 'Encode' }];
-let qcPolls = 0; const consultas = [];
+let qcPolls = 0; const consultas = [], legendasPedidas = [];
 function rota(m, u, corpo) {
   const p = u.pathname, q = Object.fromEntries(u.searchParams);
   if (p === '/api/inicio') return { fuso_min: -180 };
+  if (p === '/api/tem-web') { consultas.push('tem-web'); return { web: false }; }   // the fake API has no web UI
   if (p === '/Users/Public') return [];
   if (p === '/QuickConnect/Enabled') return true;
   if (p === '/Sessions/Logout') return null;
   if (p === '/QuickConnect/Initiate') return { Code: '481516', Secret: 'seg' };
   if (p === '/QuickConnect/Connect') return { Authenticated: ++qcPolls > 2 };
   if (p === '/Users/AuthenticateWithQuickConnect') return { AccessToken: 'tok123', User: { Id: 'u1', Name: 'teste' } };
-  if (p === '/Users/Me') return { Id: 'u1', Name: 'teste' };
+  if (p === '/Users/Me') return { Id: 'u1', Name: 'teste', Configuration: { SubtitleLanguagePreference: 'por', SubtitleMode: 'Default' } };
   if (p === '/UserItems/Resume') return { Items: [resume] };
   if (p === '/Shows/NextUp') return { Items: q.seriesId ? [mov(2, { Type: 'Episode', SeriesId: 's1', IndexNumber: 2, ParentIndexNumber: 1, Name: 'Episódio 2', MediaSources: [{ MediaStreams: streams }] })] : [] };
   if (p === '/UserViews') return { Items: [{ Id: 'v1', Name: 'Filmes', Type: 'CollectionFolder', CollectionType: 'movies', ImageTags: { Primary: 'x' } },
@@ -73,6 +74,22 @@ function rota(m, u, corpo) {
     log.push('  [PlaybackInfo] audio=' + b.AudioStreamIndex + ' legenda=' + b.SubtitleStreamIndex + ' direct=' + b.EnableDirectPlay +
              ' perfil=' + (b.DeviceProfile && b.DeviceProfile.Name));
     const direto = servidorSemConversao || (b.EnableDirectPlay !== false && b.SubtitleStreamIndex !== 4 && b.AudioStreamIndex !== 2);
+    if (b.MediaSourceId === 'ms3') {     // AIOStreams-like MKV: the file has its own subtitles (English is its default)
+      return { PlaySessionId: 'ps' + pedidos.length, MediaSources: [
+        { Id: 'ms3', Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: 3, MediaStreams: [streams[0], streams[1],
+          { Index: 2, Type: 'Subtitle', Codec: 'srt', DisplayTitle: 'Português (addon)', Language: 'por', DeliveryMethod: 'External', IsExternal: true,
+            DeliveryUrl: '/Videos/m8/ms3/Subtitles/2/0/Stream.srt' },
+          { Index: 3, Type: 'Subtitle', Codec: 'subrip', DisplayTitle: 'English (embutida)', Language: 'eng', DeliveryMethod: 'Embed', IsTextSubtitleStream: true },
+          { Index: 4, Type: 'Subtitle', Codec: 'subrip', DisplayTitle: 'Portuguese (embutida)', Language: 'por', DeliveryMethod: 'Embed', IsTextSubtitleStream: true }] }] };
+    }
+    if (b.MediaSourceId === 'ms2') {     // AIOStreams-like: every version comes back, whatever was asked for
+      return { PlaySessionId: 'ps' + pedidos.length, MediaSources: [
+        { Id: 'ms1', Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: streams },
+        { Id: 'ms2', Container: 'mp4', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: 3, MediaStreams: [streams[0], streams[1],
+          { Index: 2, Type: 'Subtitle', Codec: 'srt', DisplayTitle: 'Português (addon)', Language: 'por', DeliveryMethod: 'External', IsExternal: true,
+            DeliveryUrl: '/Videos/m7/ms2/Subtitles/2/0/Stream.srt' },
+          { Index: 3, Type: 'Subtitle', Codec: 'subrip', DisplayTitle: 'English (embutida)', Language: 'eng', DeliveryMethod: 'Embed' }] }] };
+    }
     return { PlaySessionId: 'ps' + pedidos.length, MediaSources: [{ Id: 'ms1', Container: 'mkv', SupportsDirectPlay: direto, SupportsDirectStream: direto,
       DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: streams,
       TranscodingUrl: direto ? undefined : '/videos/m1/master.m3u8?MediaSourceId=ms1&TranscodeReasons=AudioCodecNotSupported,SubtitleCodecNotSupported&api_key=tok123' }] };
@@ -87,18 +104,39 @@ w.XMLHttpRequest = function () {
   x.open = (mm, uu) => { m = mm; u = new w.URL(uu, 'http://192.168.15.69/jellyfin/'); };
   x.setRequestHeader = (k, v) => { h[k] = v; };
   x.send = (corpo) => {
+    if (u.pathname === '/api/video/legenda') {            // cues the PC read from the MKV going through it (mkvfiltro)
+      legendasPedidas.push(u.pathname + ' leg=' + u.searchParams.get('leg') + ' desde=' + u.searchParams.get('desde'));
+      return st(() => {
+        const leg = +u.searchParams.get('leg'), desde = +u.searchParams.get('desde');
+        const todas = leg === 1 ? [[1, 5, 'Linha embutida']] : [[1, 5, 'Embedded line']];
+        x.status = 200; x.responseText = JSON.stringify({ n: todas.length, cues: todas.slice(desde) });
+        x.onload && x.onload();
+      }, 2);
+    }
+    if (u.pathname.indexOf('/Subtitles/') > 0 || u.pathname === '/api/legenda') {   // subtitle files (player.js fetches them itself)
+      legendasPedidas.push(u.pathname + (u.pathname === '/api/legenda' ? ' ← ' + new w.URL(u.searchParams.get('u')).pathname : ''));
+      const semCors = /\/m7\//.test(u.pathname);          // an AIOStreams-like server without CORS on subtitles: the PC fetches it
+      return st(() => {
+        if (semCors) { x.status = 0; return x.onerror && x.onerror(); }
+        x.status = 200;
+        x.responseText = u.pathname === '/api/legenda'
+          ? '1\r\n00:00:01,000 --> 00:00:05,500\r\n{\\an8}Legenda do addon\r\n\r\n'
+          : 'WEBVTT\n\nNOTE x\n\n1\n00:00:01.000 --> 00:00:05.000 line:90%\nVoc<i>e\u0302</i> est&amp;á\nsegunda linha\n\n00:02.000 --> 00:04.000\n<c.amarelo>Pôr</c>\n';
+        x.onload && x.onload();
+      }, 2);
+    }
     if (u.pathname === '/relatorio') { const r = JSON.parse(corpo); if (r.tipo !== 'tecla') log.push('  [PC] ' + r.tipo + ': ' + (r.msg || '')); return; }
     pedidos.push(m + ' ' + u.pathname + (u.pathname.indexOf('PlaybackInfo') < 0 && corpo ? ' ' + corpo.slice(0, 90) : ''));
     st(() => { const r = rota(m, u, corpo); if (r && r.erro404) { x.status = 404; x.responseText = ''; log.push('  !! 404 ' + m + ' ' + u.pathname); }
       else { x.status = r === null ? 204 : 200; x.responseText = r === null ? '' : JSON.stringify(r); }
-      if (x.status !== 204 && !(h.Authorization || '').includes('Token=') && !u.pathname.startsWith('/QuickConnect') && !u.pathname.startsWith('/Users/Auth') && u.pathname !== '/Users/Public' && u.pathname !== '/api/inicio')
+      if (x.status !== 204 && !(h.Authorization || '').includes('Token=') && !u.pathname.startsWith('/QuickConnect') && !u.pathname.startsWith('/Users/Auth') && u.pathname !== '/Users/Public' && u.pathname !== '/api/inicio' && u.pathname !== '/api/tem-web')
         log.push('  !! sem token: ' + u.pathname);
       x.onload && x.onload(); }, 2);
   };
 };
 w.console.log = () => {};
 w.onerror = null;
-for (const f of ['/lib/tv.js', '/jellyfin/jf.js', '/jellyfin/player.js', '/jellyfin/app.js']) {
+for (const f of ['/lib/tv.js', '/jellyfin/jf.js', '/jellyfin/player.js', '/jellyfin/web.js', '/jellyfin/app.js']) {
   try { w.eval(fs.readFileSync(WWW + f, 'utf8')); } catch (e) { console.log('ERRO ao carregar', f, e); process.exit(1); }
 }
 const espera = (ms) => new Promise(r => st(r, ms));
@@ -117,6 +155,11 @@ w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
   const fileiras = [...d.querySelectorAll('.bloco-fileira h2')].map((h, i) => h.textContent + ' (' + h.nextSibling.children.length + ')');
   show('início: ' + fileiras.join(' | ') + ' · foco: ' + (w.tv.atual && w.tv.atual.querySelector('.titulo').textContent) +
        ' · token salvo: ' + w.localStorage.getItem('jf.token'));
+  if (!consultas.includes('tem-web') || w.jf.atual.web !== false)
+    console.log('ERRO modo web padrão: não perguntou ao PC se o servidor tem interface web (ou não guardou a resposta)');
+  const tiposBib = [...d.querySelectorAll('.bloco-fileira')][0].querySelectorAll('.cartao .sub');
+  if ([...tiposBib].map(x => x.textContent).join() !== 'Filmes,Clipes')
+    console.log('ERRO Minha mídia: o cartão de cada biblioteca diz o tipo (' + [...tiposBib].map(x => x.textContent).join() + ')');
   [...d.querySelectorAll('.cartao')].find(c => c.querySelector('.titulo').textContent === 'Filmes').click();
   await espera(100);
   const g = telaTopo();
@@ -130,22 +173,23 @@ w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
   show('detalhe: ' + det.querySelector('h1').textContent + ' · meta: ' + det.querySelector('.meta').textContent + ' · botões: ' +
        [...det.querySelectorAll('.botao')].map(b => b.textContent).join(' | ') + ' · ' + [...det.querySelectorAll('.faixas')].map(f => f.textContent).join(' / '));
   det.querySelector('.botao').click(); await espera(100);
-  show('player: src = ' + vid.getAttribute('src') + ' · tracks: ' + vid.querySelectorAll('track').length + ' · telas escondidas: ' + d.getElementById('telas').style.display);
+  show('player: src = ' + vid.getAttribute('src') + ' · <track>: ' + vid.querySelectorAll('track').length + ' · telas escondidas: ' + d.getElementById('telas').style.display);
   fire('loadedmetadata'); fire('playing'); await espera(50);
   show('tocando: ' + d.getElementById('osd-estado').textContent);
   tecla(405); await espera(50);
-  const tr = vid.querySelector('track');
-  show('amarelo 1: track src=' + tr.src + ' mode=' + (tr.track && tr.track.mode));
-  { // subtitles are drawn by us (the TV's cue font misplaces ê): hidden track + #legenda-tela, NFC, no tags/entities
+  await espera(30);
+  show('amarelo 1: legendas baixadas: ' + legendasPedidas.join(', '));
+  { // subtitles are fetched and drawn by us (cross-origin <track> fails on the TV; its cue font misplaces ê): NFC, no tags/entities
     const leg = d.getElementById('legenda-tela');
-    if (tr.track.mode !== 'hidden') console.log('ERRO legenda: track deveria estar hidden, está ' + tr.track.mode);
-    tr.track.activeCues = [{ text: 'Voc<i>e\u0302</i> est&amp;á\nsegunda linha' }, { text: '<c.amarelo>Pôr</c>' }];
-    tr.track.oncuechange(); await espera(5);
+    if (!legendasPedidas.some(x => /Subtitles\/3\/0\/Stream\.vtt$/.test(x))) console.log('ERRO legenda: não baixou a .vtt escolhida');
+    if (vid.querySelector('track')) console.log('ERRO legenda: ainda criou <track>');
+    ct = 3; fire('timeupdate'); await espera(5);
     const txt = leg.textContent, esperado = 'Você est&á\nsegunda linhaPôr';
     console.log(txt === esperado && txt.indexOf('\u0302') < 0 ? '## legenda desenhada: ' + JSON.stringify(txt) + ' (' + leg.children.length + ' nós)'
                                                                 : 'ERRO legenda: ' + JSON.stringify(txt));
-    tr.track.activeCues = []; tr.track.oncuechange();
+    ct = 10; fire('timeupdate'); await espera(5);
     if (leg.textContent) console.log('ERRO legenda: não limpou ao sair da cue');
+    ct = 0;
     if (!/#legenda-tela[^}]*font-size/.test(html) || !/#osd\.visivel ~ #legenda-tela/.test(html)) console.log('ERRO legenda: CSS de #legenda-tela sumiu');
   }
   tecla(405); await espera(150);
@@ -269,7 +313,7 @@ w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
     const op = [...d.querySelectorAll('#menu .opcao')].find((o) => /Português SRT/.test(o.textContent));
     op.click(); await espera(200);                       // OSD delay is 4 s / 50 = 80 ms here
     const osdEstado = d.getElementById('osd').className;
-    show('legenda pelo menu → OSD "' + osdEstado + '" · legenda ' + (vid.querySelector('track') && vid.querySelector('track').track.mode));
+    show('legenda pelo menu → OSD "' + osdEstado + '"');
     if (osdEstado) console.log('ERRO OSD continuou visível depois de escolher a legenda no menu');
     tecla(8); await espera(120);
   }
@@ -288,6 +332,53 @@ w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
          ' · vermelho trocou o vídeo: ' + (vid.getAttribute('src') !== src0));
     if (!/DirectPlay · o servidor não converte vídeo \(limite 6 Mb\/s ignorado\)/.test(metodo) || !/não converte/.test(aviso) || !nota || qualidades ||
         vid.getAttribute('src') !== src0) console.log('ERRO servidor sem conversão');
+    tecla(8); await espera(120); servidorSemConversao = false;
+  }
+  { // a server answering with every version (AIOStreams): the one asked for plays, its .srt goes to <track> as .vtt;
+    // an embedded subtitle on a server that can't convert → a notice, not a pointless restart
+    servidorSemConversao = true;
+    w.jfPlayer.tocar(mov(7, { MediaSources: [{ MediaStreams: streams }], Chapters: [] }), 0, null, { mediaSourceId: 'ms2' });
+    await espera(80); fire('loadedmetadata'); fire('playing');
+    await espera(30);
+    const src = vid.getAttribute('src') || '', baixadas = legendasPedidas.slice(-2).join(', ');
+    ct = 2; fire('timeupdate'); await espera(5);
+    const desenhada = d.getElementById('legenda-tela').textContent; ct = 0;
+    w.jfPlayer.abrirMenu(); await espera(10);
+    const emb = [...d.querySelectorAll('#menu .opcao')].find((o) => /embutida/.test(o.textContent));
+    if (emb) emb.click();
+    await espera(150);
+    const aviso = (d.getElementById('tv-aviso') || {}).textContent || '';
+    show('servidor com todas as versões → ' + (/MediaSourceId=ms2/.test(src) ? 'ms2' : 'OUTRA: ' + src.slice(0, 60)) + ' · legenda inicial (padrão do arquivo = inglês embutida, ' +
+         'usuário = por): ' + JSON.stringify(desenhada) + ' · baixada: ' + baixadas + ' · embutida: "' + aviso + '"' + (vid.getAttribute('src') !== src ? ' (REINICIOU)' : ''));
+    if (!/MediaSourceId=ms2/.test(src) || !/\/api\/legenda ← \/Videos\/m7\/ms2\/Subtitles\/2\/0\/Stream\.vtt/.test(baixadas) || desenhada !== 'Legenda do addon' ||
+        !emb || !/dentro do arquivo/.test(aviso) || vid.getAttribute('src') !== src) {
+      console.log('ERRO versão escolhida / legenda no idioma do usuário (.srt → .vtt, pelo PC sem CORS) / embutida sem conversão');
+    }
+    tecla(8); await espera(120); servidorSemConversao = false;
+  }
+  { // MKV on direct play with subtitles inside: the TV would draw the file's default (English) with its own font and
+    // shows none we keep for it → the video goes through the PC (/api/video, leg=-1: all hidden) and the PC reads their
+    // text for us (/api/video/legenda); the embedded Portuguese starts (in sync with this release); switching is instant
+    servidorSemConversao = true;
+    w.jfPlayer.tocar(mov(8, { MediaSources: [{ MediaStreams: streams }], Chapters: [] }), 0, null, { mediaSourceId: 'ms3' });
+    await espera(80); fire('loadedmetadata'); fire('playing'); await espera(40);
+    const src = vid.getAttribute('src') || '';
+    ct = 2; fire('timeupdate'); await espera(5);
+    const desenhada = d.getElementById('legenda-tela').textContent; ct = 0;
+    const u = src.indexOf('/api/video?u=') === 0 ? decodeURIComponent(/u=([^&]+)/.exec(src)[1]) : '';
+    const pediuEmbutida = legendasPedidas.some((x) => /^\/api\/video\/legenda leg=1 desde=0/.test(x));
+    w.jfPlayer.abrirMenu(); await espera(10);
+    const ext = [...d.querySelectorAll('#menu .opcao')].find((o) => /Português \(addon\)/.test(o.textContent));
+    if (ext) ext.click();
+    await espera(60); ct = 2; fire('timeupdate'); await espera(5); ct = 0;
+    const desenhada2 = d.getElementById('legenda-tela').textContent;
+    const src2 = vid.getAttribute('src') || '';
+    show('MKV com legendas no arquivo → ' + src.slice(0, 40) + '… leg=' + (/leg=(-?\d+)/.exec(src) || [])[1] + ' · desenhada: ' + JSON.stringify(desenhada) +
+         ' · trocou para a do addon: ' + JSON.stringify(desenhada2) + (src2 !== src ? ' (REINICIOU)' : ''));
+    if (!/\/Videos\/m8\/stream\.mkv\?.*MediaSourceId=ms3/.test(u) || !/&leg=-1$/.test(src) || desenhada !== 'Linha embutida' || !pediuEmbutida ||
+        !ext || src2 !== src || !desenhada2 || desenhada2 === desenhada) {
+      console.log('ERRO MKV: legendas do arquivo ocultas para a TV (leg=-1), a embutida lida pelo PC e desenhada por nós, troca sem reiniciar');
+    }
     tecla(8); await espera(120); servidorSemConversao = false;
   }
   console.log('\n## pedidos à API'); pedidos.forEach(p => console.log('  ' + p));

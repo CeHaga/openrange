@@ -140,6 +140,8 @@
   }
 
   // --- cards ----------------------------------------------------------------------------------
+  var TIPOS_BIBLIOTECA = { movies: 'Filmes', tvshows: 'Séries', music: 'Música', musicvideos: 'Clipes', homevideos: 'Vídeos',
+                           boxsets: 'Coleções', books: 'Livros', photos: 'Fotos', playlists: 'Playlists', mixed: 'Filmes e séries' };
   function cartao(item, pai) {
     var largo = eLargo(item, pai), pessoa = item.Type === 'Person';
     var quadrado = !largo && TIPOS_QUADRADOS[item.Type];
@@ -166,6 +168,7 @@
     else if (pessoa) sub = item.Role || item.PersonType || '';
     else if (item.Type === 'MusicAlbum' || item.Type === 'Audio') sub = item.AlbumArtist || (item.Artists && item.Artists[0]) || item.ProductionYear || '';
     else if (item.Type === 'Genre' || item.Type === 'MusicGenre' || item.Type === 'MusicArtist') sub = '';
+    else if (TIPOS_BIBLIOTECA[item.CollectionType]) sub = TIPOS_BIBLIOTECA[item.CollectionType];   // "Popular" of what?
     else sub = item.ProductionYear || (item.ChildCount ? item.ChildCount + ' itens' : '');
     c.appendChild(el('div', 'sub', sub || ''));
     c.addEventListener('click', function () { abrir(item, pai); });
@@ -350,7 +353,7 @@
     function entrar(nome, senha, telaSenha) {
       jf.entrarComSenha(nome, senha).then(function (r) {
         tv.log('login ok (senha): ' + r.User.Name);
-        trocarRaiz(telaInicio());
+        paraOInicio();
       }, function (e) {
         var msg = e.status === 401 ? 'Usuário ou senha incorretos' : e.message;
         if (telaSenha) telaSenha.estado(msg, true); else tv.aviso(msg, 5000, 'erro');
@@ -405,7 +408,7 @@
     });
     qc.then(function (r) {
       tv.log('login ok: ' + r.User.Name);
-      trocarRaiz(telaInicio());
+      paraOInicio();
     }, function (e) {
       estado.textContent = 'Falhou: ' + e.message + '. Volte e tente de novo.';
       erro('quick connect', e);
@@ -606,6 +609,8 @@
       linha('Usuário', function () { return (jf.sessao.nome || '?') + '   ·   OK para sair / trocar'; }, sairDaConta);
       linha('Servidor', function () { return (jf.atual && jf.atual.nome ? jf.atual.nome + '   ·   ' : '') + jf.servidor + '   ·   OK para gerenciar'; },
             function () { empilhar(telaServidores()); });
+      linha('Interface do próprio servidor (modo web)', function () { return 'desligado   ·   OK para usar a página do servidor'; },
+            function () { jf.definirWeb(true); tv.aviso('Abrindo a interface do servidor…'); setTimeout(function () { location.reload(); }, 500); });
       titulo('Diagnóstico');
       linha('Testar a rede (PC → TV)', function () { return 'baixa 2 × 20 MB e mede'; }, testarRede);
       linha('Recarregar o app', function () { return 'cliente OpenRange ' + jf.VERSAO + (jf.atual && jf.atual.versao ? '   ·   servidor ' + jf.atual.versao : ''); },
@@ -624,6 +629,12 @@
   }
 
   // --- home ------------------------------------------------------------------------------------
+  // After login: the server's own web UI when it has one and the user didn't choose otherwise (web.js), else home.
+  function paraOInicio() {
+    if (jfWeb.ligado()) return jfWeb.abrir();
+    if (jfWeb.indefinido()) return jfWeb.descobrir(function (tem) { if (tem) jfWeb.abrir(); else trocarRaiz(telaInicio()); });
+    trocarRaiz(telaInicio());
+  }
   function telaInicio() {
     var div = el('div', 'tela-inicio');
     var b = barra('inicio');
@@ -1177,7 +1188,7 @@
     if (protetor.className) { protetor.className = ''; ev.stopImmediatePropagation(); ev.preventDefault(); }   // the first key only wakes up
   }, true);
   setInterval(function () {
-    if (jfPlayer.ativo()) { ultimaTecla = Date.now(); return; }
+    if (jfPlayer.ativo() || jfWeb.ativo()) { ultimaTecla = Date.now(); return; }   // web mode: the page has its own
     if (Date.now() - ultimaTecla < 10 * 60000) return;
     protetor.className = 'visivel';
     protetor.firstChild.textContent = horaLocal();
@@ -1203,6 +1214,8 @@
     if (!jf.sessao.token) { var l = telaLogin(); l.ehRaizFixa = true; return empilhar(l); }
     jf.api('GET', '/Users/Me').then(function (u) {
       tv.log('sessão ok: ' + u.Name + ' em ' + jf.servidor);
+      if (jfWeb.ligado()) return jfWeb.abrir();          // the server's own web UI (web.js)
+      if (jfWeb.indefinido()) return jfWeb.descobrir(function (tem) { if (tem) jfWeb.abrir(); else empilhar(telaInicio()); });
       empilhar(telaInicio());
     }, function (e) {
       if (e.status === 401) { jf.sair(); var l = telaLogin(); l.ehRaizFixa = true; return empilhar(l); }
@@ -1222,6 +1235,7 @@
   }
   // ←/→ outside the player (called by player.js, which owns these keys): the focused element may handle them.
   function seta(dir) { var f = tv.atual; return !!(f && f.aoSeta && f.aoSeta(dir)); }
-  window.jfApp = { empilhar: empilhar, desempilhar: desempilhar, topo: topo, abrir: abrir, seta: seta };
+  window.jfApp = { empilhar: empilhar, desempilhar: desempilhar, topo: topo, abrir: abrir, seta: seta, trocarRaiz: trocarRaiz,
+                   telaEntrada: telaEntrada, telaEscolha: telaEscolha };
   iniciarApp();
 })();

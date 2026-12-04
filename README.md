@@ -23,6 +23,9 @@ What you get:
 - **Launcher**: your apps first, then favorites from the original store. The original store stays one click away.
 - **Jellyfin client** for the TV: libraries, series, music, resume, subtitles (drawn by the app), audio tracks,
   trickplay and Quick Connect. It talks to your own Jellyfin server; servers can be added from a phone with a QR code.
+- **Nuvio TV** (the official web release, GPL-3.0, installed from its GitHub releases) adapted to this TV: Stremio
+  addons, Nuvio account and sync. The PC hides a file's own subtitles and hands them to the app, computes the file hash
+  for OpenSubtitles, and switches the audio language of multi-audio MKV files.
 - **Control panel** in the PC's browser at `http://localhost:8090/painel/`: status, first steps, apps and icons,
   store favorites, network/DNS and live logs.
 - Feature and video test pages for the TV's browser.
@@ -89,6 +92,16 @@ Commands run from the install folder (`cd ~/openrange`).
 Settings live in `config/openrange.json` (edit them in the panel). Redirects and the launcher reload on their own;
 network and port changes need a restart.
 
+## More apps from GitHub
+
+Apps for OpenRange can be published in any public GitHub repository. In the control panel, under **Apps →
+Repositórios de apps**, paste the repository's link and its apps join the launcher; **Atualizar** fetches new versions.
+Apps you don't use can be hidden, and they stay reachable from the **+** tile at the end of the launcher's first row.
+
+**Making your own apps:** see [docs/making-apps.md](docs/making-apps.md). It covers what the TV's browser can do, the
+remote's keys, OpenRange's TV library, and how to lay out the repository. The manifest reference is in
+[docs/apps-repo.md](docs/apps-repo.md).
+
 ## Uninstall
 
 ```sh
@@ -106,8 +119,8 @@ or set the TV's network back to automatic.
 - **"Network error" on the TV:** the TV's DNS is the PC and the service is down. Start it, or use the router setup.
 - **Port 53 is busy:** another DNS server (dnsmasq, systemd-resolved stub on the LAN address, a VM network) is bound
   to the PC's IP. `sudo ss -lunp 'sport = :53'` shows which process holds it.
-- **A video does not play:** the TV's player handles H.264/HEVC up to 1080p in MP4/MKV/TS. Other formats need a
-  Jellyfin server that can transcode.
+- **A video does not play:** the TV's player handles H.264/HEVC up to 1080p in MP4/MKV/TS. AV1 and 4K play sound
+  only (Nuvio shows a notice: pick another source). Other formats need a Jellyfin server that can transcode.
 
 ## Development
 
@@ -130,6 +143,16 @@ qrcode-generator by Kazuhiko Arase (MIT) and the Noto Sans fonts (SIL OFL 1.1, `
 ## Changelog
 
 Newest first. Dates are when the change reached `main`.
+
+### 2026-12-03
+- **Nuvio TV** app: the official web release runs on the TV (scaled 1080p frame, CSS grid fallbacks, on-screen
+  keyboard, faster stream lists, focus that no longer gets lost in long source lists, a quick exit from the player).
+  Through the PC: the file's own subtitles (PT-BR included) as selectable tracks, OpenSubtitles results for addon
+  subtitles, audio language switching on multi-audio MKV files, a notice for AV1/4K sources the TV can't show.
+  Subtitle style settings apply. Auto-play and trailers stay off on this TV even when the account syncs them on.
+- **Jellyfin**: the server's own web interface can run on the TV (web mode, with playback in our player); embedded
+  MKV subtitles extracted by the PC; room for the focus zoom; library tiles show their type.
+- **Apps from GitHub repositories** in the launcher, hidden apps and an "all apps" tile; `docs/making-apps.md`.
 
 ### 2026-11-16
 - One-command install and update: `install.sh` downloads `main`, installs the service, and on later runs applies only

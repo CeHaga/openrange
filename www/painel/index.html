@@ -134,7 +134,18 @@
 
   <section id="aba-apps">
     <p class="dica">Os apps que aparecem no launcher da TV e no começo da loja. A ordem aqui é a ordem na TV. Use <code>{PC_IP}</code> no endereço para apontar para este PC.</p>
-    <div class="acoes" style="margin:0 0 12px"><button class="pri" data-acao="novo-app">+ Novo app</button></div>
+    <div class="cartao" style="margin-bottom:16px">
+      <h3>Repositórios de apps</h3>
+      <p class="dica">Apps para o OpenRange publicados no GitHub, num repositório com um <code>openrange-apps.json</code> na raiz
+        (formato em <code>docs/apps-repo.md</code>). O PC baixa o repositório e serve cada um em um endereço próprio
+        (<code>…apps.openrange.lan</code>), separado dos nossos apps.</p>
+      <div class="acoes" style="margin:0"><input id="repo-url" placeholder="https://github.com/dono/repositorio" style="flex:1;min-width:240px">
+        <button class="pri" data-acao="adicionar-repo">Adicionar</button>
+        <button data-acao="instalar-nuvio" title="Baixa o último release oficial do Nuvio TV (NuvioMedia/NuvioTVSmart) e confere o SHA-256">Nuvio TV (oficial)</button></div>
+      <div id="lista-repos" style="margin-top:10px"></div>
+    </div>
+    <div class="acoes" style="margin:0 0 12px"><button class="pri" data-acao="novo-app">+ Novo app</button>
+      <span class="dica" style="margin:0">Apps ocultos só aparecem em “Todos os apps”, o último bloco da primeira fileira do launcher.</span></div>
     <div class="cartao" id="editor">
       <h3 id="editor-titulo">Novo app</h3>
       <div class="duas">

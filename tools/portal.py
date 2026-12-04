@@ -13,12 +13,16 @@ Works with the redirect `api-portal-v3.netrange.com -> PC_IP` active in our DNS:
                       (the index.html pages the store opens by itself right after pass through for LOJA_JANELA_S)
   PC_IP/icones/...    our apps' icons (generated SVG or uploaded) or a copy from icons.netrange.com (cache/icones/)
   PC_IP/relatorio     POST from our apps: type "relatorio" -> logs/relatorios/<time>.json;
-                      "tecla"/"log"/"erro" -> logs/relatorios/eventos.jsonl (and one line in the log)
+                      "tecla"/"log"/"erro"/"desempenho" -> logs/relatorios/eventos.jsonl (and one line in the log)
   PC_IP/api/par/...   TV ↔ phone pairing (memory only, expires in 20 min): the TV creates a code and shows
                       a QR; the phone opens /jellyfin/celular.html?c=CODE and sends commands (add/use/
                       remove server); the TV fetches the commands. The body of these requests NEVER goes to the log
                       nor to disk (it may carry a password).
   PC_IP/painel/       control panel (M3.3, www/painel/ + tools/painel.py): only the PC itself may use /painel/api/
+  PC_IP/api/legenda?u=URL  a subtitle file fetched for the TV's player (servers without CORS on subtitles)
+  PC_IP/api/video?u=URL&leg=N  a Jellyfin MKV stream passed through with its embedded subtitles switched off except
+                      the N-th (-1: all), so the TV's player doesn't draw its own under ours (tools/mkvfiltro.py)
+  <repo>.apps.openrange.lan/...  apps installed from GitHub repositories (tools/repos.py; /lib/ and /relatorio too)
   PC_IP/api/inicio    launcher data: our apps + favorites (launcher.favoritos in config/openrange.json) from the last real catalog
   PC_IP/...           static files from www/
 
@@ -32,6 +36,7 @@ Usage: installed as openrange.service (tools/instalar.sh), or `tools/openrange.s
 Log:   terminal + logs/portal.log (tokens masked)
 """
 import datetime
+import hashlib
 import html
 import json
 import mimetypes
@@ -46,11 +51,16 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402  (config/openrange.json — Etapa 3/P1)
 import painel  # noqa: E402  (control panel API, M3.3)
+import jfweb  # noqa: E402  (Jellyfin "server web UI" mode: proxy with our bridge, M4.0)
+import repos  # noqa: E402  (apps from GitHub repositories, served on <repo>.apps.openrange.lan)
+import mkvfiltro  # noqa: E402  (MKV with its embedded subtitles switched off, for the TV's player)
 
 RAIZ = Path(__file__).resolve().parent.parent
 WWW = RAIZ / "www"
@@ -80,6 +90,8 @@ PORTA_HTTPS = int(os.environ.get("PORTA_HTTPS", CFG["portas"]["https"]))
 # Port for the phone/PC (QR page, control panel). 80/443 only accept the TV in the firewall; the FedoraWorkstation
 # zone already opens 1025–65535 to the LAN, so a high port works without touching any rule.
 PORTA_CELULAR = int(os.environ.get("PORTA_CELULAR", CFG["portas"]["celular"]))
+# Jellyfin web mode (tools/jfweb.py): the server's own /web/ through the PC, with our bridge injected. High port → open.
+PORTA_JFWEB = int(os.environ.get("PORTA_JFWEB", CFG["portas"]["jfweb"]))
 OFFLINE = os.environ.get("OFFLINE") == "1"   # never talks to NetRange: captures only
 
 _lock = threading.Lock()
@@ -88,6 +100,10 @@ _lock = threading.Lock()
 _log = open(RAIZ / "logs" / "portal.log", "a", buffering=1)
 _uas_vistos = set()
 RE_SEGREDO = re.compile(r"[0-9a-fA-F]{24,}")
+
+
+RE_LEGENDA = re.compile(r"/Subtitles/|\.(vtt|srt|ass|ssa|sub)$", re.I)
+LEGENDA_MAX = 8 * 1024 * 1024
 
 
 def mascarar(s):
@@ -121,6 +137,25 @@ def ler_proprios():
 
 
 # --- servidor real -------------------------------------------------------------
+
+def destino_externo(host):
+    """False for loopback, link-local, unspecified addresses or this PC (by name or any of its addresses)."""
+    import ipaddress
+    try:
+        ips = {i[4][0] for i in socket.getaddrinfo(host or "", None)}
+    except OSError:
+        return False
+    proprios = {PC_IP}
+    try:
+        proprios |= {i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None)}
+    except OSError:
+        pass
+    for ip in ips:
+        a = ipaddress.ip_address(ip.split("%")[0])
+        if a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast or ip in proprios:
+            return False
+    return bool(ips)
+
 
 def buscar_real(url, headers):
     """GET on the real server with the TV's headers.
@@ -246,6 +281,7 @@ def dados_inicio():
              "proprio": proprio, "icone": "/icones/" + ICONE_PADRAO.format(id=a["id"])}
         if proprio:
             d["secao"] = a.get("secao") or painel.SECAO_PADRAO
+            d["oculto"] = bool(a.get("oculto"))
             p = painel.icone_proprio(a["id"])
             if p:                                      # new file name per upload: the TV may have cached the old one
                 d["icone"] += f"?v={int(p.stat().st_mtime)}"
@@ -264,6 +300,7 @@ def dados_inicio():
         "faltando": faltando,
         "fuso_min": int(fuso.total_seconds() // 60) if fuso else 0,   # the TV's clock runs in UTC
         "agora_ms": int(time.time() * 1000),
+        "jfweb_porta": PORTA_JFWEB,
     }
 
 
@@ -354,8 +391,24 @@ class Handler(BaseHTTPRequestHandler):
         return "https" if self.server.ctx else "http"
 
     def responder(self, status, corpo=b"", ctype="text/plain; charset=utf-8", origem="", location="", cache="no-store",
-                  cors=True):
+                  cors=True, etag=False):
+        if etag and status == 200:
+            # a validator lets the TV keep files in its HTTP cache and answer 304 for them: no new download, and
+            # Chromium keeps the compiled code of a cached script (Nuvio's 4 MB bundle was fetched and compiled anew
+            # every time with a bare "no-cache")
+            marca = '"' + hashlib.blake2b(corpo, digest_size=12).hexdigest() + '"'
+            if marca in (self.headers.get("If-None-Match") or ""):
+                self.send_response(304)
+                self.send_header("ETag", marca)
+                self.send_header("Cache-Control", cache)
+                if cors:
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                return log(f"{self.client_address[0]} {self.esquema.upper()} {self.command} "
+                           f"{self.host}{self.path} -> 304 {origem}")
         self.send_response(status)
+        if etag and status == 200:
+            self.send_header("ETag", marca)
         if location:
             self.send_header("Location", location)
         self.send_header("Content-Type", ctype)
@@ -400,6 +453,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api(caminho)
         if self.host == HOST_LOJA:
             return self.loja(caminho)
+        if self.host.endswith("." + repos.DOMINIO) and not caminho.startswith("/lib/"):
+            return self.app_de_repo(caminho)
         if caminho.startswith("/icones/"):
             return self.icone(caminho[len("/icones/"):])
         if caminho.startswith("/api/par/"):
@@ -409,7 +464,249 @@ class Handler(BaseHTTPRequestHandler):
         if caminho == "/api/inicio":
             corpo = json.dumps(dados_inicio(), ensure_ascii=False).encode()
             return self.responder(200, corpo, "application/json; charset=utf-8", origem="api")
+        if caminho == "/api/legenda":
+            return self.legenda()
+        if caminho == "/api/tem-web":
+            return self.tem_web()
+        if caminho == "/api/video":
+            return self.video()
+        if caminho == "/api/video/legenda":
+            return self.legenda_do_video()
         return self.estatico(caminho)
+
+    def app_de_repo(self, caminho):
+        """An app installed from a repository (tools/repos.py), on its repository's own origin."""
+        if caminho.startswith("/openrange/video/") and self.host == f"nuviotv.{repos.DOMINIO}":
+            return self.legendas_nuvio(caminho)
+        if caminho == "/openrange/video" and self.host == f"nuviotv.{repos.DOMINIO}":
+            return self.video(livre=True)
+        if caminho.startswith("/openrange/controle") and self.host == f"nuviotv.{repos.DOMINIO}":
+            return self.controle("GET", caminho, b"")
+        alvo = repos.arquivo(self.host, caminho)
+        if not alvo:
+            return self.responder(404, b"nao encontrado", origem="app de repositório")
+        ctype = mimetypes.guess_type(alvo.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        corpo = alvo.read_bytes()
+        if alvo.suffix == ".css" and self.host == f"nuviotv.{repos.DOMINIO}":   # grids for Chromium 56 (tools/nuvio.py)
+            import nuvio
+            corpo = nuvio.css_tv(alvo)
+        if alvo.name == "app.bundle.js" and self.host == f"nuviotv.{repos.DOMINIO}":   # bug fixes (nuvio.CORRECOES_JS)
+            import nuvio
+            corpo = nuvio.js_tv(alvo, log=log)
+        if alvo.suffix == ".html" and repos.sobreposto(alvo):           # our page over a downloaded app (Nuvio TV)
+            fuso = datetime.datetime.now().astimezone().utcoffset()
+            corpo = corpo.replace(b"{PC_IP}", PC_IP.encode()).replace(
+                b"{FUSO_MIN}", str(int(fuso.total_seconds() // 60) if fuso else 0).encode())
+        return self.responder(200, corpo, ctype, origem="app de repositório", cache="no-cache", etag=True)
+
+    def video(self, livre=False):
+        """A Jellyfin video stream (MKV) through the PC, its embedded subtitles hidden but the leg-th (tools/mkvfiltro.py).
+        Only http(s) Jellyfin stream URLs; Range is passed through. The URL carries a token: never logged.
+        livre (Nuvio TV's host, /openrange/video): any http(s) video from its addons, but never this PC or loopback
+        (the control panel trusts local requests)."""
+        q = parse_qs(urlsplit(self.path).query)
+        url = q.get("u", [""])[0]
+        partes = urlsplit(url)
+        try:
+            manter = int(q.get("leg", ["-1"])[0])
+        except ValueError:
+            manter = -1
+        try:
+            audio = int(q.get("aud", ["-1"])[0])           # Nuvio: the audio track the user chose (plataforma.js)
+        except ValueError:
+            audio = -1
+        if partes.scheme not in ("http", "https") or not (livre or mkvfiltro.RE_VIDEO.search(partes.path)):
+            return self.responder(400, b"url de video invalida", origem="video recusado")
+        if livre and not destino_externo(partes.hostname) and os.environ.get("VIDEO_LOCAL") != "1":   # 1: simulation gate
+            return self.responder(403, b"destino recusado", origem="video recusado (local)")
+        rotulo = f"{self.client_address[0]} {self.command} /api/video ({partes.hostname}, leg {manter}{', aud %d' % audio if audio >= 0 else ''}, {self.headers.get('Range', 'inteiro')})"
+        t0 = time.time()
+
+        def quanto():                                 # how much went out: tells a stalled source from a TV that left
+            e = getattr(self, "estat_video", None) or {}
+            if e.get("redir"):
+                return " (redirecionado direto à origem)"
+            p = e.get("primeiro")
+            return (f" ({e.get('bytes', 0) / 1e6:.1f} MB em {time.time() - t0:.0f} s"
+                    f"{', 1º byte em %.1f s' % p if p is not None else ', nenhum byte'})")
+        try:
+            mkvfiltro.servir(self, url, manter, log=lambda m: log(f"      {m}"), so_cabecalho=self.command == "HEAD",
+                             audio=audio)
+            log(rotulo + " -> ok" + quanto())
+        except (BrokenPipeError, ConnectionResetError):
+            log(rotulo + " -> a TV fechou a conexão" + quanto())
+        except mkvfiltro.Erro as e:
+            log(f"{rotulo} -> 502 {e}")
+            self.responder(502, str(e).encode(), origem="video falhou")
+        except urllib.error.HTTPError as e:
+            log(f"{rotulo} -> origem {e.code}")
+            self.responder(e.code, b"", origem="video: origem recusou")
+        except (urllib.error.URLError, OSError) as e:
+            log(f"{rotulo} -> falhou: {getattr(e, 'reason', e)}")
+
+    def tem_web(self):
+        """GET /api/tem-web?s=<server URL> → {"web": true|false|null}: does the Jellyfin server serve its own web UI
+        (<s>/web/index.html)? The client opens it by default when it does (null: couldn't tell). The URL may carry a
+        token (AIOStreams): never logged."""
+        s = (parse_qs(urlsplit(self.path).query).get("s") or [""])[0].strip().rstrip("/")
+        u = urlsplit(s)
+        if u.scheme not in ("http", "https") or not u.netloc:
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return log(f"{self.client_address[0]} GET /api/tem-web -> 400 (endereço inválido)")
+        tem = None
+        try:
+            req = urllib.request.Request(s + "/web/index.html", headers={"User-Agent": "OpenRange", "Accept": "text/html"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                tem = r.status < 400 and b"<" in r.read(65536)
+        except urllib.error.HTTPError as e:
+            tem = False if e.code in (401, 403, 404, 410) else None
+        except (urllib.error.URLError, OSError, ValueError):
+            tem = None
+        log(f"{self.client_address[0]} GET /api/tem-web ({u.hostname}) -> {tem}")
+        corpo = json.dumps({"web": tem}).encode()
+        self.send_response(200)                       # not through responder(): it logs the path, token included
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def controle(self, metodo, caminho, corpo):
+        """Remote control of the Nuvio page on the TV, for tests on the real device (tools/tvctl.py). The page
+        long-polls GET /openrange/controle for a command and POSTs its result to /openrange/controle/resultado.
+        Commands are queued only from this PC (loopback): POST /openrange/controle; GET /openrange/controle/resultado?id=
+        waits for the answer."""
+        ip = self.client_address[0]
+        q = parse_qs(urlsplit(self.path).query)
+        def json_(status, obj):
+            return self.responder(status, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8",
+                                  origem="controle remoto")
+        if metodo == "GET" and caminho == "/openrange/controle":           # the TV, waiting for a command
+            with _controle["cond"]:
+                # a page that reloaded leaves its old wait here, on a dead connection: the newest wait wins
+                _controle["geracao"] += 1
+                minha = _controle["geracao"]
+                _controle["vista"] = time.monotonic()
+                _controle["cond"].notify_all()
+                _controle["cond"].wait_for(lambda: _controle["fila"] or _controle["geracao"] != minha, timeout=25)
+                cmd = _controle["fila"].pop(0) if _controle["fila"] and _controle["geracao"] == minha else None
+            if not cmd:
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            return json_(200, cmd)
+        if metodo == "POST" and caminho == "/openrange/controle/resultado":  # the TV's answer
+            try:
+                r = json.loads(corpo)
+                with _controle["cond"]:
+                    _controle["resultados"][str(r.get("id"))] = r
+                    _controle["cond"].notify_all()
+            except (ValueError, AttributeError):
+                return json_(400, {"erro": "json"})
+            return json_(200, {"ok": True})
+        if ip not in ("127.0.0.1", "::1"):
+            return json_(403, {"erro": "só deste PC"})
+        if metodo == "POST" and caminho == "/openrange/controle":           # this PC: queue a command
+            try:
+                cmd = json.loads(corpo)
+            except ValueError:
+                return json_(400, {"erro": "json"})
+            with _controle["cond"]:
+                _controle["n"] += 1
+                cmd["id"] = str(_controle["n"])
+                _controle["fila"].append(cmd)
+                _controle["cond"].notify_all()
+                vista = _controle["vista"]
+            return json_(200, {"id": cmd["id"], "tv_esperando_ha_s": round(time.monotonic() - vista, 1) if vista else None})
+        if metodo == "GET" and caminho == "/openrange/controle/resultado":   # this PC: wait for the answer
+            ident = q.get("id", [""])[0]
+            espera = min(float(q.get("espera", ["60"])[0]), 300)
+            with _controle["cond"]:
+                _controle["cond"].wait_for(lambda: ident in _controle["resultados"], timeout=espera)
+                r = _controle["resultados"].pop(ident, None)
+            return json_(200 if r else 504, r or {"erro": "sem resposta da TV"})
+        return json_(404, {"erro": "?"})
+
+    def legendas_nuvio(self, caminho):
+        """Nuvio TV's side of the embedded subtitles (www/nuvio/openrange/plataforma.js): the text tracks of a video
+        that went through /openrange/video, their cues as they are read, and an empty WebVTT for its <track> elements."""
+        q = parse_qs(urlsplit(self.path).query)
+        url = q.get("u", [""])[0]
+        if caminho == "/openrange/video/vazia.vtt":
+            return self.responder(200, b"WEBVTT\n\n", "text/vtt; charset=utf-8", origem="", cache="max-age=3600")
+        if caminho == "/openrange/video/legendas":
+            corpo = json.dumps({"faixas": mkvfiltro.faixas(url), "video": mkvfiltro.video(url)}, ensure_ascii=False).encode()
+        elif caminho == "/openrange/video/hash":            # OpenSubtitles hash for Nuvio's subtitle addons (CORS)
+            partes = urlsplit(url)
+            if partes.scheme not in ("http", "https") or (not destino_externo(partes.hostname)
+                                                          and os.environ.get("VIDEO_LOCAL") != "1"):
+                return self.responder(403, b"destino recusado", origem="hash recusado")
+            try:
+                h = mkvfiltro.hash_os(url)
+            except (mkvfiltro.Erro, urllib.error.URLError, OSError, ValueError) as e:
+                log(f"{self.client_address[0]} hash do vídeo ({partes.hostname}) -> falhou: {getattr(e, 'reason', e)}")
+                h = None
+            corpo = json.dumps(h).encode()
+        elif caminho == "/openrange/video/legenda":
+            try:
+                ordinal, desde = int(q.get("leg", ["-1"])[0]), max(0, int(q.get("desde", ["0"])[0]))
+            except ValueError:
+                ordinal, desde = -1, 0
+            total, novas = mkvfiltro.cues(url, ordinal, desde)
+            corpo = json.dumps({"n": total, "cues": novas or []}, ensure_ascii=False).encode()
+        else:
+            return self.responder(404, b"", origem="app de repositório")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def legenda_do_video(self):
+        """Cues of an embedded subtitle read so far from a video streaming through /api/video (tools/mkvfiltro.py):
+        {"n": total, "cues": [[start s, end s, text], ...] after the first `desde`}; "imagem": true if it can't be drawn.
+        The page asks again every few seconds while it plays. The URL (token) is never logged; neither are the polls."""
+        q = parse_qs(urlsplit(self.path).query)
+        url = q.get("u", [""])[0]
+        try:
+            ordinal, desde = int(q.get("leg", ["-1"])[0]), max(0, int(q.get("desde", ["0"])[0]))
+        except ValueError:
+            ordinal, desde = -1, 0
+        partes = urlsplit(url)
+        if partes.scheme not in ("http", "https") or not mkvfiltro.RE_VIDEO.search(partes.path):
+            return self.responder(400, b"url de video invalida", origem="legenda do video recusada")
+        total, novas = mkvfiltro.cues(url, ordinal, desde)
+        corpo = json.dumps({"n": total, "cues": novas or []} if novas is not None else {"n": 0, "imagem": True},
+                           ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(corpo)
+
+    def legenda(self):
+        """Subtitle file for the TV's player when the media server refuses it cross-origin (no CORS header).
+        Only http(s) URLs that look like subtitles, at most LEGENDA_MAX bytes."""
+        url = parse_qs(urlsplit(self.path).query).get("u", [""])[0]
+        partes = urlsplit(url)
+        if partes.scheme not in ("http", "https") or not RE_LEGENDA.search(partes.path):
+            return self.responder(400, b"url de legenda invalida", origem="legenda recusada")
+        real = buscar_real(url, [("User-Agent", "OpenRange")])
+        if not real or real[0] != 200 or len(real[2]) > LEGENDA_MAX:
+            st = real[0] if real else 502
+            return self.responder(502 if st == 200 else st, b"", origem=f"legenda falhou ({st})")
+        return self.responder(200, real[2], "text/plain; charset=utf-8", origem="legenda")
 
     def do_POST(self):
         self.preparar()
@@ -420,6 +717,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder_par("POST", caminho, corpo)
         if self.host != HOST_API and caminho.startswith("/painel/api/"):
             return self.responder_painel("POST", caminho, corpo)
+        if caminho.startswith("/openrange/controle") and self.host == f"nuviotv.{repos.DOMINIO}":
+            return self.controle("POST", caminho, corpo)
         if self.host != HOST_API and caminho == "/relatorio":
             RELATORIOS.mkdir(parents=True, exist_ok=True)
             try:
@@ -427,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
                 tipo = dados.get("tipo", "?") if isinstance(dados, dict) else "?"
             except ValueError:
                 dados, tipo = None, "json inválido"
-            if tipo in ("tecla", "log", "erro", "video"):
+            if tipo in ("tecla", "log", "erro", "video", "desempenho"):
                 linha = {"pc": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S.%f}"[:-3], **dados}
                 with _lock, open(RELATORIOS / "eventos.jsonl", "a") as f:
                     f.write(json.dumps(linha, ensure_ascii=False) + "\n")
@@ -568,7 +867,7 @@ class Handler(BaseHTTPRequestHandler):
         if alvo.stat().st_size <= 2 * 1024 * 1024 and "Range" not in self.headers:
             fixo = caminho.startswith(("/lib/fontes/", "/lib/vendor/"))          # never change: the TV may cache them
             return self.responder(200, alvo.read_bytes(), ctype, origem="www",
-                                  cache="public, max-age=604800" if fixo else "no-store")
+                                  cache="public, max-age=604800" if fixo else "no-cache", etag=True)
         self.enviar_arquivo(alvo, ctype)
 
     def enviar_arquivo(self, alvo, ctype):
@@ -614,6 +913,9 @@ class Handler(BaseHTTPRequestHandler):
         faixa = f" bytes {ini}-{fim}/{total}" if status == 206 else ""
         log(f"{self.client_address[0]} {self.esquema.upper()} {self.command} {self.host}{self.path} -> "
             f"{status} {enviados}B www{faixa}")
+
+
+_controle = {"cond": threading.Condition(), "fila": [], "resultados": {}, "n": 0, "vista": 0.0, "geracao": 0}
 
 
 class Servidor(ThreadingHTTPServer):
@@ -667,6 +969,11 @@ def main():
     painel.configurar(pc_ip=PC_IP, log=log, catalogo=catalogo_real, dns=None, porta=PORTA_CELULAR)
     for porta, c in ((PORTA_HTTP, None), (PORTA_HTTPS, ctx), (PORTA_CELULAR, None)):
         threading.Thread(target=Servidor(porta, c).serve_forever, daemon=True).start()
+    try:     # web mode is optional: a busy port must not take the TV's portal down
+        jfweb.iniciar(PORTA_JFWEB, log, [ip for ip in (CFG["rede"]["tv_ip"], PC_IP) if ip])
+        threading.Thread(target=jfweb.compat.preparar, daemon=True).start()   # esbuild + core-js, once
+    except OSError as e:
+        log(f"ERRO: modo web do Jellyfin indisponível: não abri a porta {PORTA_JFWEB} ({e})")
     for g in config.girar_logs(CFG):
         log(f"log girado: {g}")
     def girar_de_hora_em_hora():
@@ -689,7 +996,7 @@ def main():
         log(f"DNS embutido no ar em {PC_IP}:{porta_dns} (redirects: {', '.join(CFG['redirects']) or 'nenhum'})")
     nomes = ", ".join(f"{a['id']}={a['name']}" for a in ler_proprios()) or "nenhum"
     log(f"painel de controle: http://localhost:{PORTA_CELULAR}/painel/ (só neste PC)")
-    log(f"portal no ar em :{PORTA_HTTP}, :{PORTA_HTTPS} e :{PORTA_CELULAR} (celular) (PC {PC_IP}){' OFFLINE' if OFFLINE else ''}. Apps nossos: {nomes}. Ctrl+C para sair.")
+    log(f"portal no ar em :{PORTA_HTTP}, :{PORTA_HTTPS}, :{PORTA_CELULAR} (celular) e :{PORTA_JFWEB} (Jellyfin web) (PC {PC_IP}){' OFFLINE' if OFFLINE else ''}. Apps nossos: {nomes}. Ctrl+C para sair.")
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

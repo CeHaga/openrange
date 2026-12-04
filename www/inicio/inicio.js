@@ -1,4 +1,7 @@
-/* OpenRange launcher: our apps + store favorites (config/openrange.json), via /api/inicio.*/
+/* OpenRange launcher: our apps + store favorites (config/openrange.json), via /api/inicio.
+   Apps marked hidden in the control panel ("oculto") only show under "Todos os apps" (a "+" tile, there only while
+   some app is hidden), the last tile of the first
+   row (like a console's "All software"), which opens a grid with every app of ours. */
 (function () {
   'use strict';
   tv.iniciar({ app: 'inicio', margemBaixo: 90 });
@@ -21,7 +24,7 @@
 
   function bloco(app) {
     var el = document.createElement('div');
-    el.className = 'bloco focavel';
+    el.className = 'bloco focavel' + (app.oculto ? ' oculto' : '');
     el.setAttribute('data-id', app.id);
     var img;
     if (app.icone) {
@@ -43,8 +46,34 @@
       descricao.textContent = app.description || app.name;
       try { sessionStorage.setItem('inicio.foco', String(app.id)); } catch (e) {}
     });
-    el.addEventListener('click', function () { abrir(app); });
+    el.addEventListener('click', function () { app.acao ? app.acao() : abrir(app); });
     return el;
+  }
+
+  // --- "Todos os apps" -----------------------------------------------------------------------------------
+  var todos = document.getElementById('todos'), todosApps = [];
+  function blocoTodos() {
+    var el = bloco({ id: 'todos', name: 'Todos os apps', acao: abrirTodos,
+                     description: 'Todos os apps do OpenRange, inclusive os ocultos no painel do PC' });
+    el.className += ' todos';
+    var placa = el.firstChild;
+    placa.innerHTML = '<i class="mais"></i>';           // a plain "+" drawn in CSS (no font glyph)
+    return el;
+  }
+  function abrirTodos() {
+    var f = todos.querySelector('.fileira');
+    f.innerHTML = '';
+    for (var i = 0; i < todosApps.length; i++) f.appendChild(bloco(todosApps[i]));
+    if (!todosApps.length) f.innerHTML = '<p class="vazio">Nenhum app nosso: adicione no painel do PC</p>';
+    secoes.style.display = 'none';
+    todos.style.display = '';
+    window.scrollTo(0, 0);
+    tv.focar(tv.focaveis(todos)[0]);
+  }
+  function fecharTodos() {
+    todos.style.display = 'none';
+    secoes.style.display = '';
+    tv.focar(document.querySelector('.bloco.todos') || tv.focaveis()[0]);
   }
 
   function abrir(app) {
@@ -80,8 +109,12 @@
       relogio();
       secoes.innerHTML = '';
       var meus = [];
-      for (var i = 0; i < d.proprios.length; i++)
-        if (d.proprios[i].url.split('#')[0] !== location.href.split('#')[0]) meus.push(d.proprios[i]);
+      todosApps = [];
+      for (var i = 0; i < d.proprios.length; i++) {
+        if (d.proprios[i].url.split('#')[0] === location.href.split('#')[0]) continue;
+        todosApps.push(d.proprios[i]);
+        if (!d.proprios[i].oculto) meus.push(d.proprios[i]);
+      }
       // own apps grouped by "secao" (set in the control panel), sections in the order they first appear
       var ordem = [], grupos = {};
       for (var j = 0; j < meus.length; j++) {
@@ -89,8 +122,10 @@
         if (!grupos[nomeSecao]) { grupos[nomeSecao] = []; ordem.push(nomeSecao); }
         grupos[nomeSecao].push(meus[j]);
       }
-      if (!ordem.length) secao('Nossos apps', [], 'Nenhum app: adicione no painel do PC (porta 8090, /painel/)');
+      if (!ordem.length) secao('Nossos apps', [], todosApps.length ? '' : 'Nenhum app: adicione no painel do PC (porta 8090, /painel/)');
       for (var k = 0; k < ordem.length; k++) secao(ordem[k], grupos[ordem[k]], '');
+      var ocultos = todosApps.filter(function (a) { return a.oculto; }).length;
+      if (ocultos) secoes.querySelector('.fileira').appendChild(blocoTodos());     // only when something is hidden
       var daLoja = d.favoritos.slice();
       if (d.loja) daLoja.unshift({ id: 'loja', name: 'Loja da TV', url: d.loja, icone: '',
                                    description: 'A loja original da NetRange (com os nossos apps no começo).' });
@@ -101,6 +136,11 @@
     });
   }
 
+  tv.ao('voltar', function () {
+    if (todos.style.display === 'none') return false;
+    fecharTodos();
+    return true;
+  });
   tv.ao('vermelho', function () { location.reload(); return true; });
   tv.ao('azul', function () { window.location.href = '/teste/'; return true; });
 

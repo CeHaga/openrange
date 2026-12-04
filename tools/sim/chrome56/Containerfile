@@ -1,0 +1,8 @@
+# Old Chromium (56-era snapshot, the TV's QJY runtime is Chrome/56) under Xvfb, driven over the DevTools protocol.
+# The browser itself is not in the image: tools/sim/chrome56.sh downloads it to ~/.cache/openrange/chrome56 and mounts it.
+FROM docker.io/library/ubuntu:16.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      xvfb libgconf-2-4 libnss3 libxss1 libasound2 libgtk2.0-0 libxtst6 libxrandr2 libcups2 \
+      libatk1.0-0 libpangocairo-1.0-0 libx11-xcb1 libxcomposite1 libxcursor1 libxdamage1 libxi6 \
+      fonts-dejavu-core ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && head -c 16 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/machine-id

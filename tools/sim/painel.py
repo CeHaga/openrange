@@ -7,19 +7,25 @@ starts portal.py there (OFFLINE, embedded DNS on a high port) and drives /painel
 problem is an "ERRO" line.
 """
 import base64
+import http.server
+import io
+import hashlib
 import json
+import zipfile
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-PORTAS = {"dns": 15354, "http": 18081, "https": 18444, "celular": 18091}
+PORTAS = {"dns": 15354, "http": 18081, "https": 18444, "celular": 18091, "jfweb": 18095, "github": 18099}
 BASE = f"http://127.0.0.1:{PORTAS['celular']}"
 erros = []
 
@@ -59,7 +65,9 @@ def preparar(tmp):
     shutil.copytree(RAIZ / "tools", tmp / "tools", ignore=shutil.ignore_patterns("__pycache__", "sim"))
     (tmp / "www").symlink_to(RAIZ / "www")
     (tmp / "config").mkdir()
-    shutil.copy(RAIZ / "config" / "apps-proprios.json", tmp / "config" / "apps-proprios.json")
+    proprios = json.loads((RAIZ / "config" / "apps-proprios.json").read_text())   # without this PC's repository apps
+    proprios["apps"] = [a for a in proprios.get("apps", []) if not a.get("repo")]
+    (tmp / "config" / "apps-proprios.json").write_text(json.dumps(proprios, ensure_ascii=False, indent=2))
     if (RAIZ / "certs" / "cert.pem").is_file():
         (tmp / "certs").symlink_to(RAIZ / "certs")
     else:
@@ -77,14 +85,62 @@ def preparar(tmp):
     (tmp / "cache" / "catalogo.json").write_text(json.dumps(catalogo))
 
 
+# fake codeload.github.com: /<owner>/<repo>/tar.gz/<ref> → a tarball built from TARBALLS[(owner, repo)] = {path: bytes}
+TARBALLS = {}
+# fake api.github.com for tools/nuvio.py: /repos/NuvioMedia/NuvioTVSmart/releases/latest → NUVIO["release"], /dl/<file> → NUVIO["wgt"]
+NUVIO = {}
+
+
+def tarball(arquivos, topo="repo-HEAD"):
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w:gz") as t:
+        for nome, dados in arquivos.items():
+            info = tarfile.TarInfo(f"{topo}/{nome}")
+            if dados is None:                                 # a symlink pointing out of the repository
+                info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                t.addfile(info)
+                continue
+            info.size = len(dados)
+            t.addfile(info, io.BytesIO(dados))
+    return b.getvalue()
+
+
+class GitHubFalso(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        partes = self.path.strip("/").split("/")
+        if self.path == "/repos/NuvioMedia/NuvioTVSmart/releases/latest" and "release" in NUVIO:
+            return self._enviar(json.dumps(NUVIO["release"]).encode(), "application/json")
+        if self.path.startswith("/dl/") and "wgt" in NUVIO:
+            return self._enviar(NUVIO["wgt"], "application/octet-stream")
+        arqs = TARBALLS.get(tuple(partes[:2])) if len(partes) >= 4 and partes[2] == "tar.gz" else None
+        if arqs is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self._enviar(tarball(arqs), "application/x-gzip")
+
+    def _enviar(self, corpo, tipo):
+        self.send_response(200)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="openrange-painel-"))
     proc = None
+    gh = http.server.ThreadingHTTPServer(("127.0.0.1", PORTAS["github"]), GitHubFalso)
+    threading.Thread(target=gh.serve_forever, daemon=True).start()
     try:
         preparar(tmp)
         env = {k: v for k, v in os.environ.items() if k != "INVOCATION_ID"}
         env.update(OFFLINE="1", DNS="1", DNS_PORTA=str(PORTAS["dns"]), DNS_ENDERECO="127.0.0.1", PORTA_HTTP=str(PORTAS["http"]),
-                   PORTA_HTTPS=str(PORTAS["https"]), PORTA_CELULAR=str(PORTAS["celular"]), PYTHONDONTWRITEBYTECODE="1")
+                   PORTA_HTTPS=str(PORTAS["https"]), PORTA_CELULAR=str(PORTAS["celular"]), PORTA_JFWEB=str(PORTAS["jfweb"]), PYTHONDONTWRITEBYTECODE="1",
+                   OPENRANGE_REPOS_BASE=f"http://127.0.0.1:{PORTAS['github']}", OPENRANGE_NUVIO_API=f"http://127.0.0.1:{PORTAS['github']}")
         saida = open(tmp / "portal.out", "w")
         proc = subprocess.Popen([sys.executable, str(tmp / "tools" / "portal.py")], cwd=tmp, env=env, stdout=saida, stderr=subprocess.STDOUT)
         for _ in range(50):
@@ -106,6 +162,7 @@ def main():
         if proc:
             proc.terminate()
             proc.wait(timeout=10)
+        gh.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
     if erros:
         sys.exit(1)
@@ -193,6 +250,8 @@ def testes_api(tmp):
     checar(st == 200 and not list((tmp / "config" / "icones").glob(f"{nid}.*")), "apps: remover devia apagar o ícone próprio")
     print(f"## apps ok (novo id {nid}, ícone próprio servido, seção no /api/inicio, remoção limpa o ícone)")
 
+    testes_repos(tmp, painel)
+
     # --- store favorites
     st, d = pedir("GET", "/painel/api/catalogo?q=you")
     checar(st == 200 and [a["name"] for a in d["resultados"]] == ["YouTube"] and d["favoritos"][0]["name"] == "Deezer", f"catálogo: {d}")
@@ -216,6 +275,122 @@ def testes_api(tmp):
     st, d = pedir("POST", "/painel/api/diagnostico")
     checar(st == 200 and "saúde" in d.get("saida", ""), f"diagnóstico: {str(d)[:200]}")
     print(f"## logs/vizinhos/diagnóstico ok ({len(d['saida'].splitlines())} linhas de saúde)")
+
+
+
+def pedir_host(host, caminho):
+    """GET on the test portal's HTTP port with another Host header (repository apps are routed by host)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{PORTAS['http']}{caminho}", headers={"Host": host})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+
+
+def testes_repos(tmp, painel):
+    manifesto = {"name": "Apps de teste", "apps": [
+        {"id": "relogio", "name": "Relógio", "description": "um relógio", "folder": "apps/relogio", "icon": "apps/relogio/icone.png",
+         "color": "#336699", "section": "Extras"},
+        {"id": "site", "name": "Site", "url": "https://example.com/tv/"}]}
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    TARBALLS[("Teste", "apps")] = {"openrange-apps.json": json.dumps(manifesto).encode(), "apps/relogio/index.html": b"<h1>relogio</h1>",
+                                   "apps/relogio/app.js": b"var x = 1;", "apps/relogio/icone.png": png, "apps/relogio/.segredo": b"x",
+                                   "link": None}
+    TARBALLS[("teste", "ruim")] = {"openrange-apps.json": b'{"apps": [{"id": "X!", "name": "a", "folder": "a"}]}'}
+    TARBALLS[("teste", "vazio")] = {"README.md": b"nada"}
+    checar(pedir("POST", "/painel/api/repos", {"url": "https://gitlab.com/a"})[0] == 400, "repos: URL que não é do GitHub devia ser recusada")
+    st, d = pedir("POST", "/painel/api/repos", {"url": "https://github.com/teste/naoexiste"})
+    checar(st == 400 and "404" in d.get("erro", ""), f"repos: repositório inexistente ({st} {d})")
+    st, d = pedir("POST", "/painel/api/repos", {"url": "teste/vazio"})
+    checar(st == 400 and "openrange-apps.json" in d.get("erro", ""), f"repos: sem manifesto ({st} {d})")
+    st, d = pedir("POST", "/painel/api/repos", {"url": "https://github.com/teste/ruim"})
+    checar(st == 400 and "id" in d.get("erro", ""), f"repos: manifesto inválido ({st} {d})")
+    st, d = pedir("POST", "/painel/api/repos", {"url": "https://github.com/Teste/apps.git"})
+    meus = [a for a in d.get("apps", []) if a.get("repo") == "teste-apps"]
+    checar(st == 200 and len(meus) == 2 and d["ultimo"]["novos"] == 2, f"repos: instalar ({st} {str(d)[:300]})")
+    rel = next((a for a in meus if a["app"] == "relogio"), {})
+    checar(rel.get("url") == "http://teste-apps.apps.openrange.lan/apps/relogio/" and rel.get("secao") == "Extras" and rel.get("icone_proprio"),
+           f"repos: app da pasta ({rel})")
+    checar(not (tmp / "apps-repos" / "teste-apps" / "link").exists(), "repos: link simbólico do pacote devia ser ignorado")
+    st, corpo, hdr = pedir_host("teste-apps.apps.openrange.lan", "/apps/relogio/")
+    checar(st == 200 and corpo == b"<h1>relogio</h1>" and "text/html" in hdr.get("Content-Type", ""), f"repos: app servido no host do repo ({st})")
+    checar(pedir_host("teste-apps.apps.openrange.lan", "/lib/tv.js")[0] == 200, "repos: /lib/tv.js no host do repo")
+    for ruim in ("/../../config/openrange.json", "/apps/relogio/.segredo", "/painel/api/estado", "/api/inicio"):
+        checar(pedir_host("teste-apps.apps.openrange.lan", ruim)[0] == 404, f"repos: {ruim} devia dar 404 no host do repo")
+    checar(pedir_host("outro.apps.openrange.lan", "/apps/relogio/")[0] == 404, "repos: host de outro repositório não vê estes arquivos")
+    ip = painel._consulta_dns("teste-apps.apps.openrange.lan", "127.0.0.1", PORTAS["dns"])
+    checar(ip and ip != "0.0.0.0", f"repos: DNS devia responder *.apps.openrange.lan com o PC ({ip!r})")
+    # hidden + custom section survive an update; an app gone from the manifest goes away
+    st, d = pedir("GET", "/painel/api/apps")
+    lista = [dict(a, oculto=True, secao="Minha") if a.get("app") == "relogio" else a for a in d["apps"]]
+    st, d = pedir("POST", "/painel/api/apps", {"apps": lista})
+    checar(st == 200 and any(a.get("oculto") and a.get("repo") == "teste-apps" for a in d["apps"]), "repos: ocultar devia manter repo/oculto")
+    st, ini = pedir("GET", "/api/inicio")
+    checar(any(a["name"] == "Relógio" and a["oculto"] for a in ini["proprios"]), "/api/inicio: oculto não informado")
+    manifesto["apps"] = manifesto["apps"][:1]
+    manifesto["apps"][0]["name"] = "Relógio 2"
+    TARBALLS[("Teste", "apps")]["openrange-apps.json"] = json.dumps(manifesto).encode()
+    st, d = pedir("POST", "/painel/api/repos/teste-apps/atualizar")
+    meus = [a for a in d.get("apps", []) if a.get("repo") == "teste-apps"]
+    checar(st == 200 and len(meus) == 1 and meus[0]["name"] == "Relógio 2" and meus[0].get("oculto") and meus[0]["secao"] == "Minha"
+           and d["ultimo"]["removidos"] == 1, f"repos: atualizar ({st} {meus})")
+    checar(len(d.get("repos", [])) == 1 and d["repos"][0]["nome"] == "Apps de teste", f"repos: lista ({d.get('repos')})")
+    st, d = pedir("POST", "/painel/api/repos/teste-apps/remover")
+    checar(st == 200 and not any(a.get("repo") for a in d.get("apps", [])) and not (tmp / "apps-repos" / "teste-apps").exists()
+           and not d.get("repos"), f"repos: remover ({st})")
+    print("## repositórios ok (GitHub falso: instalar, host próprio, DNS, ocultar, atualizar mantendo escolhas, remover)")
+    testes_nuvio(tmp)
+
+
+def testes_nuvio(tmp):
+    """The official Nuvio TV: release package (.wgt) checked against GitHub's SHA-256, unpacked without the Tizen parts,
+    served at nuviotv.apps.openrange.lan with OpenRange's platform layer (www/nuvio/) over it."""
+    def wgt(bundle):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            for nome, dados in {"index.html": b"<h1>tizen</h1>", "config.xml": b"<widget/>", "main.js": b"tizen", "services/s.js": b"x",
+                                "author-signature.xml": b"x", "app.bundle.js": bundle, "nuvio.env.js": b"window.ENV={}",
+                                "css/bundle.css": b"body{}", "assets/libs/hls.min.js": b"/* real hls */", "icon.png": b"\x89PNG"}.items():
+                z.writestr(nome, dados)
+        return b.getvalue()
+
+    def publicar(versao, pacote, digest=None):
+        NUVIO["wgt"] = pacote
+        NUVIO["release"] = {"tag_name": versao, "assets": [
+            {"name": "NuvioTV-Tizen-x.zip", "browser_download_url": "http://127.0.0.1:1/errado"},
+            {"name": f"NuvioTV-Tizen-{versao}.wgt", "browser_download_url": f"http://127.0.0.1:{PORTAS['github']}/dl/n.wgt",
+             "digest": "sha256:" + (digest or hashlib.sha256(pacote).hexdigest())}]}
+
+    host = "nuviotv.apps.openrange.lan"
+    publicar("v9.1.0", wgt(b"var nuvio=1;"))
+    st, d = pedir("POST", "/painel/api/repos", {"url": "https://github.com/NuvioMedia/NuvioTVSmart"})
+    app = next((a for a in d.get("apps", []) if a.get("repo") == "nuviotv"), {})
+    checar(st == 200 and app.get("url") == f"http://{host}/" and app.get("icone_proprio")
+           and any(r.get("nome") == "Nuvio TV v9.1.0 (oficial)" for r in d.get("repos", [])), f"nuvio: instalar ({st} {str(d)[:300]})")
+    pasta = tmp / "apps-repos" / "nuviotv"
+    checar(not any((pasta / f).exists() for f in ("index.html", "config.xml", "main.js", "services", "author-signature.xml")),
+           "nuvio: partes do Tizen deviam ficar de fora")
+    st, corpo, hdr = pedir_host(host, "/")
+    checar(st == 200 and b'src="app.html"' in corpo and b"1920px" in corpo, f"nuvio: moldura 1920x1080 do OpenRange ({st} {corpo[:120]!r})")
+    st, corpo, hdr = pedir_host(host, "/app.html")
+    checar(st == 200 and b"openrange/plataforma.js" in corpo and b"{PC_IP}" not in corpo and b"{FUSO_MIN}" not in corpo
+           and b"app.bundle.js" in corpo, f"nuvio: app.html do OpenRange com IP/fuso ({st} {corpo[:120]!r})")
+    checar(pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=1;", "nuvio: arquivos do pacote servidos")
+    st, corpo, _ = pedir_host(host, "/assets/libs/hls.min.js")
+    checar(st == 200 and b"OpenRange" in corpo, "nuvio: hls.js do OpenRange por cima do original")
+    checar(pedir_host(host, "/openrange/plataforma.js")[0] == 200 and pedir_host(host, "/config.xml")[0] == 404, "nuvio: camada/plataforma")
+    publicar("v9.2.0", wgt(b"var nuvio=2;"), digest="0" * 64)
+    st, d = pedir("POST", "/painel/api/repos/nuviotv/atualizar")
+    checar(st == 400 and "SHA-256" in d.get("erro", "") and pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=1;",
+           f"nuvio: pacote com SHA-256 errado devia ser recusado sem tocar no instalado ({st} {d})")
+    publicar("v9.2.0", wgt(b"var nuvio=2;"))
+    st, d = pedir("POST", "/painel/api/repos/nuviotv/atualizar")
+    checar(st == 200 and pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=2;" and (pasta / "openrange-versao.txt").read_text().strip() == "v9.2.0"
+           and sum(1 for a in d.get("apps", []) if a.get("repo") == "nuviotv") == 1, f"nuvio: atualizar ({st})")
+    st, d = pedir("POST", "/painel/api/repos/nuviotv/remover")
+    checar(st == 200 and not pasta.exists() and not any(a.get("repo") for a in d.get("apps", [])), f"nuvio: remover ({st})")
+    print("## Nuvio TV ok (release .wgt com SHA-256, sem partes Tizen, camada OpenRange por cima, atualizar, remover)")
 
 
 if __name__ == "__main__":

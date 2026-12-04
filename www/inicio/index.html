@@ -22,6 +22,13 @@
                   text-align: center; font-size: 26px; font-weight: 700; background: #316dca; }
   .bloco .nome { padding: 8px 10px; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .vazio { color: #768390; font-size: 20px; }
+  .bloco.todos .placa { background: #2d333b; position: relative; }
+  .bloco.todos .placa i.mais { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; }
+  .bloco.todos .placa i.mais:before, .bloco.todos .placa i.mais:after { content: ''; position: absolute; background: #adbac7; border-radius: 4px; }
+  .bloco.todos .placa i.mais:before { left: 28px; top: 0; width: 8px; height: 64px; }
+  .bloco.todos .placa i.mais:after { left: 0; top: 28px; width: 64px; height: 8px; }
+  .bloco.oculto .nome { color: #768390; }
+  #todos h2 { color: #adbac7; }
   #rodape { position: fixed; left: 0; right: 0; bottom: 0; height: 84px; padding: 14px 64px;
             background: rgba(14,17,22,.94); border-top: 1px solid #2d333b; }
   #descricao { font-size: 20px; height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -32,6 +39,7 @@
 <body>
 <div id="topo"><h1><span>Open</span>Range</h1><div><span id="relogio">--:--</span><span id="data"></span></div></div>
 <div id="secoes"><p class="vazio">carregando…</p></div>
+<div id="todos" style="display:none; padding: 0 64px 120px"><h2>Todos os apps</h2><div class="fileira"></div></div>
 <div id="rodape">
   <div id="descricao"></div>
   <div id="ajuda"><b>OK abre</b><b>Voltar sai</b><b><span class="tecla-cor vermelho"></span>recarregar</b><b><span class="tecla-cor azul"></span>teste de recursos</b></div>

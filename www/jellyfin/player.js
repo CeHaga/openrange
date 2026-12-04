@@ -2,7 +2,8 @@
  *
  *  - PlaybackInfo with the jf.js profile; the server decides DirectPlay / DirectStream / Transcode (HLS TS).
  *  - If direct play errors, retries once forcing transcoding (unless the server can't transcode).
- *  - Text subtitles: <track> WebVTT, drawn by us in #legenda-tela (instant switch). Image ones: burned in (restarts playback).
+ *  - Text subtitles: fetched by us (WebVTT/SRT, XHR, or through the PC) and drawn in #legenda-tela (instant switch).
+ *    Image ones: burned in (restarts playback). First choice: legendaInicial (user's language beats a file default).
  *  - Switching audio restarts playback without direct play (the native player only plays the default track).
  *  - Reports start, progress (10 s) and stop to /Sessions/Playing*, for "Continue watching".
  *  - Counts stalls ("waiting" after start) and time stopped; sends them to the PC at the end.
@@ -125,7 +126,10 @@
       'Vídeo:    ' + (vid.Codec || '?') + ' ' + (vid.Width || '?') + 'x' + (vid.Height || '?') + (vid.BitDepth ? ' ' + vid.BitDepth + ' bits' : '') +
         (vid.VideoRangeType && vid.VideoRangeType !== 'SDR' ? ' ' + vid.VideoRangeType : ''),
       'Áudio:    ' + (aud.DisplayTitle || aud.Codec || '?'),
-      'Legenda:  ' + (leg ? (leg.DisplayTitle || leg.Codec) + (e.trilhas[leg.Index] ? ' (texto, <track>)' : ' (queimada no vídeo)') : 'desligada'),
+      'Legenda:  ' + (leg ? (leg.DisplayTitle || leg.Codec) + (e.trilhas[leg.Index] ? (e.trilhas[leg.Index].track ? ' (texto, da TV)' :
+        e.trilhas[leg.Index].progressiva ? ' (do arquivo, lida pelo PC: ' + (e.trilhas[leg.Index].cues || []).length + ' falas até agora)' :
+        ' (texto, ' + (e.trilhas[leg.Index].estado || 'pendente') + ')') : ' (queimada no vídeo)') : 'desligada') +
+        (e.filtrado ? ' · as do arquivo, ocultas para a TV' : ''),
       'Servidor: ' + jf.servidor
     ].filter(Boolean).map(quebrarLinha).join('\n');
   }
@@ -140,37 +144,125 @@
   }
 
   // --- legendas --------------------------------------------------------------------------------------
-  function montarLegendas() {
-    var antigas = v.querySelectorAll('track');
-    for (var i = 0; i < antigas.length; i++) v.removeChild(antigas[i]);
+  // External text subtitles are fetched by us (XHR, WebVTT or SRT) and drawn in #legenda-tela with our font: no
+  // <track>, which the TV loads only from its own origin (a cross-origin track fails without a word) and whose cue
+  // renderer misplaces the circumflex (ê â ô). If the server refuses the XHR (CORS), the PC fetches it (/api/legenda).
+  // Subtitles inside a MKV on direct play: the file comes through the PC (/api/video), which hides them all from the
+  // TV's player and reads their text as the video streams by; we fetch those cues every few seconds
+  // (/api/video/legenda, tools/mkvfiltro.py). Image subtitles (PGS) can't be read that way.
+  function montarLegendas(original) {
     e.trilhas = {};
     (e.ms.MediaStreams || []).forEach(function (s) {
       if (s.Type !== 'Subtitle' || s.DeliveryMethod !== 'External' || !s.DeliveryUrl) return;
-      var t = document.createElement('track');
-      t.kind = 'subtitles';
-      t.label = s.DisplayTitle || s.Language || ('#' + s.Index);
-      if (s.Language) t.srclang = s.Language.slice(0, 2);
-      t.src = jf.comToken(/^https?:/.test(s.DeliveryUrl) ? s.DeliveryUrl : jf.servidor + s.DeliveryUrl);
-      v.appendChild(t);
-      e.trilhas[s.Index] = t;
+      // Jellyfin converts on request: ask for WebVTT (servers like AIOStreams hand out Stream.srt)
+      var url = s.DeliveryUrl.replace(/Stream\.\w+(?=\?|$)/, 'Stream.vtt');
+      e.trilhas[s.Index] = { url: jf.comToken(/^https?:/.test(url) ? url : jf.servidor + url), cues: null, estado: '' };
     });
+    if (e.filtrado) {
+      embutidasDe(e.ms).forEach(function (s, k) {
+        if (s.IsTextSubtitleStream === false) return;
+        e.trilhas[s.Index] = { url: '/api/video/legenda?u=' + encodeURIComponent(original) + '&leg=' + k, cues: [], estado: '', progressiva: true };
+      });
+    }
     aplicarLegenda();
   }
-  // The selected track runs in 'hidden' mode (cues load, the browser draws nothing) and we draw its active cues
-  // in #legenda-tela with our font: the TV's native cue renderer misplaces the circumflex (ê â ô).
+  function acompanharLegenda(idx, t) {
+    var dono = e;
+    t.estado = 'carregando';
+    function pedir() {
+      if (dono !== e || e.legenda !== idx) { t.estado = ''; return; }   // picked again later: starts over from where it was
+      baixarTexto(t.url + '&desde=' + t.cues.length).then(function (txt) {
+        var r = JSON.parse(txt);
+        if (r.imagem) {
+          t.estado = 'erro';
+          return tv.aviso('Esta legenda do arquivo é imagem: escolha outra', 6000);
+        }
+        if (r.cues && r.cues.length && r.n > t.cues.length) {
+          var ultimo = t.cues.length ? t.cues[t.cues.length - 1].ini : -1, fora = false;
+          r.cues.forEach(function (c) { if (c[0] < ultimo) fora = true; ultimo = c[0]; t.cues.push({ ini: c[0], fim: c[1], text: c[2] }); });
+          if (fora) t.cues.sort(function (a, b) { return a.ini - b.ini; });     // after a seek back: out of order
+          if (dono === e) desenharLegenda();
+        }
+        t.estado = t.cues.length ? 'ok' : 'carregando';
+        setTimeout(pedir, 2500);
+      }, function () { setTimeout(pedir, 5000); });
+    }
+    pedir();
+  }
   function aplicarLegenda() {
     for (var idx in e.trilhas) if (e.trilhas.hasOwnProperty(idx)) {
       var t = e.trilhas[idx], ligada = +idx === e.legenda;
-      if (!t.track) continue;
-      t.track.mode = ligada ? 'hidden' : 'disabled';
-      t.track.oncuechange = ligada ? desenharLegenda : null;
-      t.onload = ligada ? desenharLegenda : null;
+      if (t.track) {                                   // in-band track the TV exposed
+        t.track.mode = ligada ? 'hidden' : 'disabled';
+        t.track.oncuechange = ligada ? desenharLegenda : null;
+      } else if (ligada && !t.estado) (t.progressiva ? acompanharLegenda : carregarLegenda)(+idx, t);
     }
+    limparLegenda();
     desenharLegenda();
+  }
+  function baixarTexto(url) {
+    return new Promise(function (ok, falha) {
+      var x = new XMLHttpRequest();
+      x.open('GET', url);
+      x.timeout = 20000;
+      x.onload = function () { x.status >= 200 && x.status < 300 ? ok(x.responseText) : falha(new Error('HTTP ' + x.status)); };
+      x.onerror = function () { falha(new Error('rede/CORS')); };
+      x.ontimeout = function () { falha(new Error('tempo esgotado')); };
+      x.send();
+    });
+  }
+  function carregarLegenda(idx, t) {
+    var dono = e, s = (e.ms.MediaStreams || []).filter(function (x) { return x.Index === idx; })[0] || {};
+    var nome = idx + ' (' + (s.DisplayTitle || s.Language || '?') + ')';
+    t.estado = 'carregando';
+    baixarTexto(t.url).then(null, function (x1) {
+      tv.log('legenda ' + nome + ': direto falhou (' + x1.message + '), pedindo pelo PC');
+      return baixarTexto('/api/legenda?u=' + encodeURIComponent(t.url));
+    }).then(function (txt) {
+      t.cues = lerLegenda(txt);
+      t.estado = t.cues.length ? 'ok' : 'vazia';
+      tv.log('legenda ' + nome + ': ' + t.cues.length + ' falas');
+      if (!t.cues.length && dono === e && e.legenda === idx) tv.aviso('Esta legenda veio vazia: escolha outra', 6000);
+      if (dono === e) desenharLegenda();
+    }, function (x2) {
+      t.estado = 'erro';
+      tv.enviar({ tipo: 'erro', msg: 'legenda ' + nome + ' não carregou: ' + x2.message });
+      if (dono === e && e.legenda === idx) tv.aviso('Não consegui baixar esta legenda (' + x2.message + ')', 6000);
+    });
+  }
+  // WebVTT or SRT → [{ini, fim, text}] sorted by start. Cue settings, NOTE/STYLE blocks and numbering are ignored.
+  function lerLegenda(txt) {
+    var cues = [], blocos = String(txt || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+    var TEMPO = /((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})/;
+    function seg(h) {
+      var p = h.replace(',', '.').split(':'), n = 0;
+      for (var i = 0; i < p.length; i++) n = n * 60 + parseFloat(p[i]);
+      return n;
+    }
+    blocos.forEach(function (b) {
+      var linhas = b.split('\n');
+      for (var i = 0; i < linhas.length; i++) {
+        var m = TEMPO.exec(linhas[i]);
+        if (!m) continue;
+        var texto = linhas.slice(i + 1).join('\n').replace(/\{\\[^}]*\}/g, '').trim();   // ({\an8} SSA tags in SRTs)
+        if (texto) cues.push({ ini: seg(m[1]), fim: seg(m[2]), text: texto });
+        return;
+      }
+    });
+    cues.sort(function (a, b) { return a.ini - b.ini; });
+    return cues;
+  }
+  function cuesEm(cues, t) {
+    var lo = 0, hi = cues.length, ativos = [];          // first cue starting after t, then walk back
+    while (lo < hi) { var m = (lo + hi) >> 1; if (cues[m].ini <= t) lo = m + 1; else hi = m; }
+    for (var i = lo - 1; i >= 0 && i >= lo - 20; i--) if (cues[i].fim > t) ativos.unshift(cues[i]);
+    return ativos;
   }
   var legendaChave = '';
   function desenharLegenda() {
-    var t = e && e.trilhas[e.legenda], cues = t && t.track && t.track.mode !== 'disabled' && t.track.activeCues;
+    var t = e && e.trilhas[e.legenda], cues = null;
+    if (t && t.track) cues = t.track.mode !== 'disabled' && t.track.activeCues;
+    else if (t && t.cues) cues = cuesEm(t.cues, v.currentTime || 0);
     var partes = [];
     for (var i = 0; cues && i < cues.length; i++) partes.push(textoDaCue(cues[i]));
     var chave = partes.join('\n');
@@ -186,12 +278,72 @@
   }
   // Plain text of a WebVTT cue: tags (<i>, <c.x>, <00:01.000>) dropped, entities decoded, NFC so a
   // decomposed "e + ◌̂" becomes one glyph "ê" (combining marks are the other way to get a floating accent).
-  var ENTIDADES = { amp: '&', lt: '<', gt: '>', nbsp: ' ', lrm: '‎', rlm: '‏' };
+  var ENTIDADES = { amp: '&', lt: '<', gt: '>', nbsp: ' ', lrm: '‎', rlm: '‏' };
   function textoDaCue(c) {
     var s = String(c.text || '').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, function (_, n) { return ENTIDADES[n]; });
     return s.normalize ? s.normalize('NFC') : s;
   }
   function limparLegenda() { legendaChave = ''; oLegenda.innerHTML = ''; }
+  // Subtitles inside the file (MKV) on direct play: if the TV's player exposes them as in-band text tracks, they
+  // stand in for the server's non-external subtitle streams (same order) and are drawn like ours; the ones not
+  // chosen are disabled (left alone, the TV may draw its default one by itself, in another language).
+  function legendasInternas() {
+    var tts = v.textTracks || [], internas = [];
+    for (var i = 0; i < tts.length; i++) internas.push(tts[i]);
+    var embutidas = (e.ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle' && s.DeliveryMethod !== 'External'; });
+    tv.enviar({ tipo: 'log', msg: 'legendas: ' + (e.ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle'; }).map(function (s) {
+      return s.Index + ':' + (s.Language || '?') + '/' + (s.Codec || '?') + '/' + (s.DeliveryMethod || '-') + (s.IsExternal ? '/ext' : '') +
+             (s.DeliveryUrl ? '/' + ((/Stream\.(\w+)/.exec(s.DeliveryUrl) || [])[1] || 'url') : '');
+    }).join(' ') + ' · escolhida: ' + e.legenda + ' · na TV: ' + internas.map(function (t) { return (t.kind || '?') + ':' + (t.language || '?') + ':' + t.mode; }).join(' ') });
+    internas.forEach(function (t, j) {
+      var s = embutidas[j];
+      if (s && s.IsTextSubtitleStream !== false && !e.trilhas[s.Index]) e.trilhas[s.Index] = { track: t, interna: true };
+      else t.mode = 'disabled';
+    });
+    aplicarLegenda();
+  }
+  // Subtitle to start with when nobody picked one. The server's default wins unless it can't be shown (inside the
+  // file on a server that can't burn it in) or a subtitle in the user's language exists (AIOStreams flags the file's
+  // own default, often English, and its UI hands us no choice). Language and mode: the user's Jellyfin settings,
+  // else the TV's language.
+  var IDIOMA_TV = { pt: 'por', en: 'eng', es: 'spa', fr: 'fre', de: 'ger', it: 'ita', ja: 'jpn' };
+  // Subtitles inside the file, in file order (= the order of the MKV's subtitle tracks).
+  function embutidasDe(ms) {
+    return (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle' && !s.IsExternal && s.DeliveryMethod !== 'External'; })
+                                  .sort(function (a, b) { return a.Index - b.Index; });
+  }
+  // The TV's player draws a MKV's embedded default subtitle by itself (with its own font) and lets no page turn it
+  // off, nor shows one we keep for it. On direct play the file goes through the PC (/api/video, tools/mkvfiltro.py),
+  // which hides them all and hands us their text instead.
+  function filtraMkv(ms, rep) {
+    return rep.metodo !== 'Transcode' && /(^|,)(mkv|matroska|webm)(,|$)/i.test(ms.Container || '') &&
+           /\/Videos\/[^/]+\/stream/.test(rep.url) && embutidasDe(ms).length > 0;
+  }
+  function legendaInicial(ms, metodo, nativas) {
+    var cfg = jf.configUsuario || {}, subs = (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle'; });
+    var lingua = cfg.SubtitleLanguagePreference || IDIOMA_TV[String(navigator.language || 'pt').slice(0, 2)] || '';
+    var modo = cfg.SubtitleMode || 'Default', pad = ms.DefaultSubtitleStreamIndex != null ? ms.DefaultSubtitleStreamIndex : -1;
+    if (modo === 'None') return -1;
+    function mesma(s) { return s.Language && lingua && (s.Language === lingua || (lingua === 'por' && /^pt/.test(s.Language)) ||
+                                                           (lingua === 'fre' && s.Language === 'fra') || (lingua === 'ger' && s.Language === 'deu')); }
+    function externa(s) { return s.DeliveryMethod === 'External' && !!s.DeliveryUrl; }
+    // embedded text subtitles show too when the file goes through /api/video (the PC reads them for us)
+    function visivel(s) { return externa(s) || (!!nativas && !s.IsExternal && s.IsTextSubtitleStream !== false); }
+    var daLingua = subs.filter(function (s) { return visivel(s) && mesma(s) && !s.IsForced; });
+    // Portuguese: Brazilian first when the titles tell; then the file's own (made for this very release, in sync)
+    function br(s) { return /bra|\bbr\b|pt-br|pob/i.test((s.DisplayTitle || '') + ' ' + (s.Title || '') + ' ' + (s.Language || '')) ? 1 : 0; }
+    daLingua.sort(function (a, b) { return (br(b) - br(a)) || (externa(a) - externa(b)) || (a.Index - b.Index); });
+    var minha = daLingua[0], atual = subs.filter(function (s) { return s.Index === pad; })[0];
+    if (atual) {
+      if (visivel(atual) && (mesma(atual) || !minha)) return pad;
+      if (minha) return minha.Index;
+      return visivel(atual) || (metodo === 'Transcode' && servidorConverte()) ? pad : -1;
+    }
+    if (!minha) return -1;
+    if (modo === 'Always') return minha.Index;
+    var aud = (ms.MediaStreams || []).filter(function (s) { return s.Index === ms.DefaultAudioStreamIndex; })[0];
+    return modo === 'Smart' && aud && aud.Language && !mesma(aud) ? minha.Index : -1;
+  }
   function legendaQueimada(idx) { return idx != null && idx >= 0 && !e.trilhas[idx]; }
 
   function trocarLegenda() {
@@ -204,6 +356,9 @@
   function escolherLegenda(prox) {
     var s = (e.ms.MediaStreams || []).filter(function (x) { return x.Index === prox; })[0];
     tv.aviso('Legenda: ' + (s ? s.DisplayTitle || s.Codec : 'desligada'));
+    if (legendaQueimada(prox) && !servidorConverte()) {
+      return tv.aviso('Esta legenda está dentro do arquivo e este servidor não converte vídeo: escolha outra', 6000);
+    }
     if (legendaQueimada(prox) || legendaQueimada(e.legenda)) {
       return reiniciar({ legenda: prox, audio: e.audio, semDireto: e.semDireto });   // needs another video
     }
@@ -225,7 +380,7 @@
   }
 
   // --- playback --------------------------------------------------------------------------------------
-  // tocar(item, inicioTicks, aoFim, opcoes) — opcoes: {audio, legenda, semDireto, bitrate, fila, iFila}
+  // tocar(item, inicioTicks, aoFim, opcoes) — opcoes: {audio, legenda, semDireto, bitrate, fila, iFila, mediaSourceId}
   function tocar(item, inicioTicks, aoFim, opcoes) {
     opcoes = opcoes || {};
     var audioSo = item.MediaType === 'Audio' || item.Type === 'Audio';
@@ -252,22 +407,33 @@
     // The full item (chapters, trickplay) comes along; queue/next-episode items arrive trimmed.
     var completo = item.Chapters && item.MediaSources ? Promise.resolve(item)
       : jf.api('GET', '/Items/' + item.Id, { userId: jf.sessao.userId }).then(null, function () { return item; });
+    // the user's subtitle language/mode (legendaInicial), once per page
+    var config = jf.configUsuario ? null : jf.api('GET', '/Users/Me').then(function (u) { jf.configUsuario = (u && u.Configuration) || {}; },
+                                                                         function () { jf.configUsuario = {}; });
     Promise.all([jf.playbackInfo(item.Id, { audio: opcoes.audio, legenda: opcoes.legenda, semDireto: opcoes.semDireto,
-                                            bitrate: opcoes.bitrate }), completo]).then(function (rs) {
+                                            bitrate: opcoes.bitrate, fonte: opcoes.mediaSourceId }), completo, config]).then(function (rs) {
       var r = rs[0];
       item = rs[1] || item;
       if (r.ErrorCode) throw new Error('servidor recusou: ' + r.ErrorCode);
-      var ms = r.MediaSources && r.MediaSources[0];
+      var fontes = r.MediaSources || [];         // some servers (AIOStreams) answer with every version: take the one asked for
+      var ms = fontes.filter(function (m) { return opcoes.mediaSourceId && m.Id === opcoes.mediaSourceId; })[0] || fontes[0];
       if (!ms) throw new Error('nenhuma fonte de mídia');
       var rep = jf.urlDeReproducao(item, ms, r.PlaySessionId, opcoes.bitrate);
       if (!rep) throw new Error('o servidor não ofereceu nenhum jeito de tocar isto');
+      var nativas = !audioSo && filtraMkv(ms, rep);
+      var legenda = opcoes.legenda != null ? opcoes.legenda : legendaInicial(ms, rep.metodo, nativas);
+      var padrao = (ms.MediaStreams || []).filter(function (x) { return x.Index === ms.DefaultSubtitleStreamIndex && x.DeliveryMethod !== 'External'; })[0];
+      if (opcoes.legenda == null && rep.metodo === 'Transcode' && padrao && legenda !== padrao.Index) {
+        opcoes.legenda = legenda;                         // the server burned its default in: ask again with ours
+        return tocar(item, inicioTicks, aoFim, opcoes);
+      }
       e = { item: item, ms: ms, playSessionId: r.PlaySessionId, metodo: rep.metodo, url: rep.url, aoFim: aoFim,
             inicioSeg: (inicioTicks || 0) / jf.TICKS, carregando: true, semDireto: !!opcoes.semDireto,
             tentouTranscodificar: !!opcoes.tentouTranscodificar,
             audio: opcoes.audio != null ? opcoes.audio : ms.DefaultAudioStreamIndex,
-            legenda: opcoes.legenda != null ? opcoes.legenda : (ms.DefaultSubtitleStreamIndex != null ? ms.DefaultSubtitleStreamIndex : -1),
+            legenda: legenda,
             trilhas: {}, iniciado: false, travadas: 0, msParado: 0, paradoDesde: 0,
-            bitrate: opcoes.bitrate || 0, fila: opcoes.fila || null, iFila: opcoes.iFila || 0, audioSo: audioSo,
+            bitrate: opcoes.bitrate || 0, fonte: opcoes.mediaSourceId || null, fila: opcoes.fila || null, iFila: opcoes.iFila || 0, audioSo: audioSo,
             trick: audioSo ? null : jf.trickplay(item, ms), segs: [] };
       // Asked for a conversion and the server handed out the original file anyway: it can't transcode.
       e.ignorouConversao = !audioSo && !!(opcoes.semDireto || opcoes.bitrate) && rep.metodo !== 'Transcode';
@@ -281,8 +447,13 @@
       var motivos = /TranscodeReasons=([^&]+)/.exec(rep.url);
       tv.enviar({ tipo: 'log', msg: 'tocar "' + item.Name + '" · ' + rep.metodo + ' · ' + ms.Container +
                   (motivos ? ' · motivos: ' + decodeURIComponent(motivos[1]) : '') + ' · início ' + U().relogio(e.inicioSeg) });
-      montarLegendas();
-      v.src = rep.url;
+      if (nativas) {
+        e.filtrado = true;
+        e.url = '/api/video?u=' + encodeURIComponent(rep.url) + '&leg=-1';
+        tv.enviar({ tipo: 'log', msg: 'legendas do arquivo: ' + embutidasDe(ms).length + ', ocultas para a TV e lidas pelo PC' });
+      }
+      montarLegendas(rep.url);
+      v.src = e.url;
       var p = v.play();
       if (p && p.catch) p.catch(function () {});
       desenharInfo();
@@ -297,7 +468,7 @@
     if (!e) return;
     var item = e.item, aoFim = e.aoFim, pos = v.currentTime || e.inicioSeg;
     if (opcoes.bitrate === undefined) opcoes.bitrate = e.bitrate;
-    opcoes.fila = e.fila; opcoes.iFila = e.iFila;
+    opcoes.fila = e.fila; opcoes.iFila = e.iFila; opcoes.mediaSourceId = e.fonte;
     encerrar(false).then(function () { tocar(item, ticks(pos), aoFim, opcoes); });
   }
 
@@ -347,6 +518,7 @@
   // --- <video> events -------------------------------------------------------------------------------
   v.addEventListener('loadedmetadata', function () {
     if (e && e.inicioSeg > 1) v.currentTime = e.inicioSeg;
+    if (e) legendasInternas();
   });
   v.addEventListener('playing', function () {
     if (!e) return;
@@ -522,9 +694,9 @@
     }
     if (e.metodo !== 'Transcode' && !e.tentouTranscodificar && servidorConverte()) {
       tv.aviso('O player não abriu o arquivo direto; tentando transcodificar…', 5000);
-      var item = e.item, aoFim = e.aoFim, pos = e.inicioSeg, aud = e.audio, leg = e.legenda;
+      var item = e.item, aoFim = e.aoFim, pos = e.inicioSeg, aud = e.audio, leg = e.legenda, fonte = e.fonte;
       encerrar(false).then(function () {
-        tocar(item, ticks(pos), aoFim, { audio: aud, legenda: leg, semDireto: true, tentouTranscodificar: true });
+        tocar(item, ticks(pos), aoFim, { audio: aud, legenda: leg, semDireto: true, tentouTranscodificar: true, mediaSourceId: fonte });
       });
       return;
     }

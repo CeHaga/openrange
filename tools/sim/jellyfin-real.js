@@ -22,6 +22,9 @@ Object.defineProperty(v0, 'paused', { get() { return this._p !== false; } });
 let ct = 0; Object.defineProperty(v0, 'currentTime', { get() { return ct; }, set(x) { ct = x; log.push('  [video] currentTime = ' + (+x).toFixed(1)); } });
 Object.defineProperty(v0, 'duration', { get() { return 90; } });
 // /relatorio and /api/inicio belong to the portal: intercepted; everything else really goes to Jellyfin
+// the portal's "does this server have its own web UI?" (www/jellyfin/web.js): no, so our interface opens
+const falsoTemWeb = (x) => setTimeout(() => { Object.defineProperty(x, 'status', { value: 200 }); Object.defineProperty(x, 'responseText', { value: '{"web":false}' });
+                                             if (x.onload) x.onload(); }, 5);
 const XHR = w.XMLHttpRequest; const pedidos = [];
 w.XMLHttpRequest = function () {
   const x = new XHR(), open = x.open.bind(x), send = x.send.bind(x); let alvo = '';
@@ -29,12 +32,13 @@ w.XMLHttpRequest = function () {
   x.send = (c) => {
     if (alvo === '/relatorio') { const r = JSON.parse(c); if (r.tipo !== 'tecla') log.push('  [PC] ' + r.tipo + ': ' + (r.msg || '')); return; }
     if (alvo === '/api/inicio') return;
+    if (alvo.indexOf('/api/tem-web') === 0) return falsoTemWeb(x);   // these tests are about OUR interface
     send(c);
   };
   return x;
 };
 w.console.log = () => {};
-for (const f of ['/lib/tv.js', '/jellyfin/jf.js', '/jellyfin/player.js', '/jellyfin/app.js']) w.eval(fs.readFileSync(WWW + f, 'utf8'));
+for (const f of ['/lib/tv.js', '/jellyfin/jf.js', '/jellyfin/player.js', '/jellyfin/web.js', '/jellyfin/app.js']) w.eval(fs.readFileSync(WWW + f, 'utf8'));
 w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
 const espera = (ms) => new Promise(r => setTimeout(r, ms));
 const tecla = (k) => { const ev = new w.Event('keydown', { bubbles: true }); Object.defineProperty(ev, 'keyCode', { value: k }); d.dispatchEvent(ev); };

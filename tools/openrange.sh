@@ -148,6 +148,8 @@ saude() {
   [[ "$c" != 000 && -n "$c" ]] && ok "HTTPS :$PORTA_HTTPS (TLS da loja)" || ruim "HTTPS :$PORTA_HTTPS não responde" "certs/ legíveis pelo seu usuário?"
   c=$(curl -s -o /dev/null -m 4 -w "%{http_code}" "http://$PC_IP:$PORTA_CELULAR/jellyfin/celular.html" || true)
   [[ "$c" == 200 ]] && ok "celular :$PORTA_CELULAR (QR Code)" || ruim "celular :$PORTA_CELULAR → ${c:-000}" "portal antigo? reinicie (parar/iniciar)"
+  c=$(curl -s -o /dev/null -m 4 -w "%{http_code}" "http://$PC_IP:$PORTA_JFWEB/__openrange/estado" || true)
+  [[ "$c" == 200 ]] && ok "Jellyfin web :$PORTA_JFWEB (modo web do app Jellyfin)" || ruim "Jellyfin web :$PORTA_JFWEB → ${c:-000}" "portal antigo? reinicie (parar/iniciar)"
   if command -v firewall-cmd >/dev/null && firewall-cmd -q --state 2>/dev/null; then
     local n zona; zona=$(tools/firewall.sh zona 2>/dev/null || echo "$FW_ZONE")
     n=$(firewall-cmd --zone="$zona" --list-rich-rules 2>/dev/null | grep -c "address=\"$TV_IP\"" || true)

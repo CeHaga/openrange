@@ -284,6 +284,7 @@
       EnableDirectPlay: true, EnableDirectStream: true, EnableTranscoding: true,
       AllowVideoStreamCopy: true, AllowAudioStreamCopy: true
     };
+    if (opcoes.fonte) corpo.MediaSourceId = opcoes.fonte;      // a version/stream the user picked
     if (opcoes.audio != null) corpo.AudioStreamIndex = opcoes.audio;
     if (opcoes.legenda != null) corpo.SubtitleStreamIndex = opcoes.legenda;
     // no direct play: the server remuxes/transcodes to HLS TS (audio switch, or the direct file failed)
@@ -367,6 +368,11 @@
     return url + (url.indexOf('?') < 0 ? '?' : '&') + 'api_key=' + encodeURIComponent(sessao.token);
   }
 
+  // Web mode (the server's own /web/ UI in an iframe, see web.js), per server; changing it reloads the app.
+  function definirWeb(ligar) { if (atual) { atual.web = !!ligar; salvarServidores(); } }
+  // The web UI may have logged in as someone else: playback started there uses that session (memory only).
+  function usarSessao(token, userId) { sessao.token = token; sessao.userId = userId; }
+
   w.jf = {
     TICKS: TICKS, VERSAO: VERSAO, servidor: servidor, servidorPadrao: servidorPadrao, deviceId: deviceId, sessao: sessao,
     servidores: servidores, atual: atual, indiceAtual: function () { return iAtual; },
@@ -374,6 +380,6 @@
     removerServidor: removerServidor, entrarComSenha: entrarComSenha, entrarEm: entrarEm,
     api: api, qs: qs, quickConnect: quickConnect, sair: sair,
     imagem: imagem, perfil: perfil, playbackInfo: playbackInfo, urlDeReproducao: urlDeReproducao, comToken: comToken,
-    trickplay: trickplay, segmentos: segmentos
+    trickplay: trickplay, segmentos: segmentos, definirWeb: definirWeb, usarSessao: usarSessao
   };
 })(window);

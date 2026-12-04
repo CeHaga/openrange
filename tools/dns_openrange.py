@@ -2,7 +2,7 @@
 """dns_openrange.py — OpenRange's DNS in pure Python (Stage 3/P1: replaces dnsmasq; runs anywhere with Python).
 
 - "redirects" domains in config/openrange.json (and subdomains) → PC_IP for type A; AAAA for them → empty answer
-  (the TV uses A). Netflix (`netflix`, `nflx`) is refused.
+  (the TV uses A). Same for *.apps.openrange.lan (apps from repositories, tools/repos.py). Netflix (`netflix`, `nflx`) is refused.
 - Everything else is forwarded as is (UDP, TCP if the answer comes back truncated) to 1.1.1.1 / 8.8.8.8.
 - Log in logs/dns.log in the SAME format as dnsmasq (tools/dominios.sh keeps working):
     Nov 15 15:09:36 dnsmasq[openrange]: query[A] example.com from 192.168.15.13
@@ -61,6 +61,8 @@ class Redirects:
 
     def alvo(self, nome):
         nome = nome.lower().rstrip(".")
+        if nome == config.DOMINIO_APPS or nome.endswith("." + config.DOMINIO_APPS):      # repository apps (tools/repos.py)
+            return True
         return any(nome == d or nome.endswith("." + d) for d in self.atuais())
 
 

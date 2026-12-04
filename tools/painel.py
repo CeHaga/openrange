@@ -10,7 +10,11 @@ preflight, which the portal refuses for /painel/). Other LAN devices get 403.
   POST teste-dns               resolves each redirect and example.com through our own DNS
   GET  config / POST config    editable parts of config/openrange.json (TV IP, redirects, DNS, launcher, logs)
   POST reiniciar               systemctl restart openrange (installed mode only)
-  GET  apps / POST apps        config/apps-proprios.json (the whole list; order = launcher order)
+  GET  apps / POST apps        config/apps-proprios.json (the whole list; order = launcher order; "oculto" = only under
+                               "Todos os apps" in the launcher)
+  GET  repos                   app repositories (tools/repos.py) and their apps
+  POST repos {url}             add (or update) a GitHub repository with an openrange-apps.json
+  POST repos/<slug>/atualizar · POST repos/<slug>/remover
   POST apps/<id>/icone         {tipo, dados(base64)} or {remover: true}: own icon in config/icones/
   GET  catalogo?q=             store catalog (last real copy) for picking favorites
   POST favoritos               launcher.favoritos (store app ids, in order)
@@ -31,6 +35,7 @@ import time
 from pathlib import Path
 
 import config
+import repos
 
 RAIZ = Path(__file__).resolve().parent.parent
 APPS = RAIZ / "config" / "apps-proprios.json"
@@ -377,6 +382,10 @@ def _validar_app(a, ids):
     for k in ("categories", "languages"):                    # store fields we don't edit: kept as they were
         if isinstance(a.get(k), list):
             app[k] = a[k]
+    if a.get("oculto"):
+        app["oculto"] = True
+    if isinstance(a.get("repo"), str) and isinstance(a.get("app"), str):   # installed from a repository (tools/repos.py)
+        app["repo"], app["app"] = a["repo"][:63], a["app"][:40]
     if not isinstance(app["id"], int) or app["id"] < ID_MIN or app["id"] in ids:
         app["id"] = None                                      # new (or a clash): gets a free id below
     return app, erros
@@ -546,6 +555,17 @@ def tratar(metodo, caminho, query, corpo):
             return logs(query.get("arquivo", ["portal"])[0], int(d) if d.lstrip("-").isdigit() else None)
         if metodo == "GET" and caminho == "vizinhos":
             return 200, vizinhos()
+        if caminho == "repos":
+            if metodo == "GET":
+                return 200, repos.listar()
+            r = repos.adicionar(dados.get("url"), CTX["log"])
+            return 200, dict(repos.listar(), ultimo=r, **listar_apps())
+        m = re.fullmatch(r"repos/([a-z0-9-]{1,63})/(atualizar|remover)", caminho)
+        if metodo == "POST" and m:
+            r = (repos.atualizar if m[2] == "atualizar" else repos.remover)(m[1], CTX["log"])
+            return 200, dict(repos.listar(), ultimo=r, **listar_apps())
+    except repos.Erro as e:
+        return 400, {"erro": str(e)}
     except SystemExit as e:                      # config.carregar refuses a broken openrange.json
         return 500, {"erro": str(e)}
     except (OSError, KeyError, TypeError, ValueError) as e:

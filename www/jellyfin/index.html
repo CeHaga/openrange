@@ -71,6 +71,8 @@
   .par-txt .estado.ruim { color: #ff6b6b; }
 
   /* screensaver*/
+  /* web mode (web.js): the server's own page over our screens, under the player */
+  #jfweb { position: fixed; left: 0; top: 0; width: 1280px; height: 720px; border: 0; z-index: 30; background: #101010; }
   #protetor { display: none; position: fixed; left: 0; top: 0; width: 1280px; height: 720px; background: #000; z-index: 90; }
   #protetor.visivel { display: block; }
   #protetor div { position: absolute; font-size: 90px; font-weight: 200; color: #555; }
@@ -80,7 +82,9 @@
 
   /* fileiras */
   .tela-inicio .dica { padding: 6px 56px 40px; }
-  .fileira { white-space: nowrap; overflow: hidden; padding: 10px 56px 12px; font-size: 0; }
+  /* the focused card grows 8% (≈ 12 px up, plus its 4 px ring) inside a row that clips: room above it, taken from the h2 */
+  .fileira { white-space: nowrap; overflow: hidden; padding: 20px 56px 12px; font-size: 0; }
+  .bloco-fileira h2 { margin-bottom: -4px; }
   .fileira .cartao { display: inline-block; vertical-align: top; margin-right: 18px; }
 
   /* cards*/
@@ -237,6 +241,7 @@
 <script src="/lib/vendor/qrcode.js"></script>
 <script src="jf.js"></script>
 <script src="player.js"></script>
+<script src="web.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

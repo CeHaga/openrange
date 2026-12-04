@@ -101,7 +101,7 @@
         linha('IP', e.pc_ip + (e.auto.pc_ip ? ' (automático)' : '')),
         linha('Interface', e.interface || '?'),
         linha('Roteador', e.gateway || '?'),
-        linha('Portas', `HTTP ${e.portas.http} · HTTPS ${e.portas.https} · painel ${e.portas.celular}`),
+        linha('Portas', `HTTP ${e.portas.http} · HTTPS ${e.portas.https} · painel ${e.portas.celular} · Jellyfin web ${e.portas.jfweb || 8097}`),
       ]),
       cartao('Redirects', e.redirects.map((d) => linha('', d, 'ok')).concat(
         e.problemas.map((p) => linha('', p, 'ruim')),
@@ -211,9 +211,50 @@
     return ordem.map((s) => ({ nome: s, apps: g[s] }));
   }
   async function carregarApps() {
-    const d = await api('GET', 'apps');
+    const [d, r] = await Promise.all([api('GET', 'apps'), api('GET', 'repos')]);
     apps = d.apps; secaoPadrao = d.secao_padrao;
     desenharApps();
+    desenharRepos(r.repos);
+  }
+  // --- app repositories (tools/repos.py) ---
+  function desenharRepos(lista) {
+    const caixa = $('#lista-repos');
+    caixa.replaceChildren();
+    if (!lista.length) return caixa.append(el('p', { className: 'dica', textContent: 'Nenhum repositório adicionado.' }));
+    lista.forEach((r) => {
+      caixa.append(el('div', { className: 'app' },
+        el('div', { className: 'info' }, el('b', { textContent: r.nome }),
+          el('small', { textContent: r.url + ' · atualizado ' + new Date(r.atualizado * 1000).toLocaleString('pt-BR') }),
+          el('small', { textContent: r.apps.length + ' app(s): ' + r.apps.map((a) => a.name + (a.oculto ? ' (oculto)' : '')).join(', ') })),
+        el('div', { className: 'botoes' },
+          el('button', { className: 'mini', textContent: 'Atualizar', onclick: () => acaoRepo(r, 'atualizar') }),
+          el('button', { className: 'mini perigo', textContent: 'Remover', onclick: () => acaoRepo(r, 'remover') }))));
+    });
+  }
+  function aposRepo(d, msg) {
+    apps = d.apps; desenharApps(); desenharRepos(d.repos);
+    recado(msg + '. Na TV: vermelho no launcher recarrega.', 'ok');
+  }
+  async function adicionarRepo() {
+    const url = $('#repo-url').value.trim();
+    if (!url) return recado('Cole o endereço do repositório no GitHub', 'ruim');
+    recado('Baixando ' + url + '…');
+    const d = await api('POST', 'repos', { url });
+    $('#repo-url').value = '';
+    aposRepo(d, `Repositório instalado: ${d.ultimo.novos} app(s) novo(s), ${d.ultimo.atualizados} atualizado(s)`);
+  }
+  async function acaoRepo(r, acao) {
+    if (acao === 'remover' && !confirm(`Remover o repositório "${r.nome}" e os seus ${r.apps.length} app(s)?`)) return;
+    recado(acao === 'remover' ? 'Removendo…' : 'Atualizando ' + r.nome + '…');
+    try {
+      const d = await api('POST', `repos/${r.slug}/${acao}`);
+      aposRepo(d, acao === 'remover' ? 'Repositório removido' :
+        `Atualizado: ${d.ultimo.novos} novo(s), ${d.ultimo.atualizados} atualizado(s), ${d.ultimo.removidos} removido(s)`);
+    } catch (x) { falhou(x); }
+  }
+  function alternarOculto(a) {
+    salvarApps(apps.map((x) => (x.id === a.id ? Object.assign({}, x, { oculto: !a.oculto }) : x)))
+      .then(() => recado(a.oculto ? 'Volta a aparecer no launcher' : 'Oculto: só em “Todos os apps”', 'ok'), falhou);
   }
   function desenharApps() {
     const lista = $('#lista-apps');
@@ -229,11 +270,15 @@
         lista.append(el('div', { className: 'app' },
           el('img', { src: iconeUrl(a), alt: '', loading: 'lazy' }),
           el('div', { className: 'info' }, el('b', {}, a.name, a.inicio ? el('span', { className: 'etiqueta', textContent: 'tela inicial' }) : '',
+                                                     a.oculto ? el('span', { className: 'etiqueta', textContent: 'oculto' }) : '',
+                                                     a.repo ? el('span', { className: 'etiqueta', textContent: 'repositório' }) : '',
                                                      a.icone_proprio ? el('span', { className: 'etiqueta', textContent: 'ícone próprio' }) : ''),
             el('small', { textContent: url }), el('small', { textContent: a.description || '' })),
           el('div', { className: 'botoes' },
             el('button', { className: 'mini', textContent: '↑', disabled: i === 0, onclick: () => moverApp(g, i, -1) }),
             el('button', { className: 'mini', textContent: '↓', disabled: i === g.apps.length - 1, onclick: () => moverApp(g, i, 1) }),
+            el('button', { className: 'mini', textContent: a.oculto ? 'Mostrar' : 'Ocultar', title: 'ocultos só aparecem em “Todos os apps”',
+                           onclick: () => alternarOculto(a) }),
             el('button', { className: 'mini', textContent: 'Editar', onclick: () => editar(a) }),
             el('button', { className: 'mini perigo', textContent: 'Remover', onclick: () => remover(a) }))));
       });
@@ -369,7 +414,7 @@
     $('#rede-tv').value = c.rede.tv_ip;
     $('#rede-pc').textContent = e.pc_ip + (c.rede.pc_ip === 'auto' ? ' (automático: o IP que alcança a TV)' : '');
     $('#rede-if').textContent = e.interface || '?';
-    $('#rede-portas').textContent = `DNS ${c.portas.dns} · HTTP ${c.portas.http} · HTTPS ${c.portas.https} · painel ${c.portas.celular}`;
+    $('#rede-portas').textContent = `DNS ${c.portas.dns} · HTTP ${c.portas.http} · HTTPS ${c.portas.https} · painel ${c.portas.celular} · Jellyfin web ${c.portas.jfweb || 8097}`;
     $('#dns-embutido').checked = c.dns.embutido !== false;
     $('#dns-ups').value = (c.dns.upstreams || []).join('\n');
     $('#redirects').value = c.redirects.join('\n');
@@ -416,7 +461,8 @@
   const acoes = {
     diagnostico, reiniciar, 'teste-dns': testeDns, 'salvar-tv-ip': salvarTvIp, 'novo-app': () => editar(null),
     'salvar-app': salvarApp, 'cancelar-app': () => $('#editor').classList.remove('visivel'), 'remover-icone': removerIcone,
-    'salvar-rede': salvarRede, 'log-limpar': () => { log.linhas = []; desenharLog(); },
+    'salvar-rede': salvarRede, 'adicionar-repo': adicionarRepo,
+    'instalar-nuvio': () => { $('#repo-url').value = 'https://github.com/NuvioMedia/NuvioTVSmart'; return adicionarRepo(); }, 'log-limpar': () => { log.linhas = []; desenharLog(); },
   };
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-acao]');

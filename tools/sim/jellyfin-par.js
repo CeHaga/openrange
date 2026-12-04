@@ -17,16 +17,19 @@ function pagina(storage) {
   Object.keys(storage || {}).forEach(k => w.localStorage.setItem(k, storage[k]));
   for (const prop of ['offsetWidth', 'offsetHeight']) Object.defineProperty(w.HTMLElement.prototype, prop, { get() {
     for (let e = this; e; e = e.parentElement) { if (e.style && e.style.display === 'none') return 0; if ((e.id === 'player' || e.id === 'menu') && !e.classList.contains('visivel')) return 0; } return 10; } });
+// the portal's "does this server have its own web UI?" (www/jellyfin/web.js): no, so our interface opens
+const falsoTemWeb = (x) => setTimeout(() => { Object.defineProperty(x, 'status', { value: 200 }); Object.defineProperty(x, 'responseText', { value: '{"web":false}' });
+                                             if (x.onload) x.onload(); }, 5);
   const XHR = w.XMLHttpRequest;
   w.XMLHttpRequest = function () {
     const x = new XHR(), open = x.open.bind(x), send = x.send.bind(x); let alvo = '';
     x.open = (m, u, a) => { alvo = u; open(m, u, a); };
-    x.send = (c) => { if (alvo === '/relatorio') { const r = JSON.parse(c); if (r.tipo !== 'tecla') log.push('  [PC] ' + r.tipo + ': ' + (r.msg || '')); return; } if (alvo === '/api/inicio') return; send(c); };
+    x.send = (c) => { if (alvo === '/relatorio') { const r = JSON.parse(c); if (r.tipo !== 'tecla') log.push('  [PC] ' + r.tipo + ': ' + (r.msg || '')); return; } if (alvo === '/api/inicio') return; if (alvo.indexOf('/api/tem-web') === 0) return falsoTemWeb(x); send(c); };
     return x;
   };
   w.console.log = () => {};
   w.setTimeout = ((st) => (f, ms) => st(f, ms))(w.setTimeout.bind(w));
-  for (const f of ['/lib/vendor/qrcode.js', '/lib/tv.js', '/jellyfin/jf.js', '/jellyfin/player.js', '/jellyfin/app.js']) w.eval(fs.readFileSync(WWW + f, 'utf8'));
+  for (const f of ['/lib/vendor/qrcode.js', '/lib/tv.js', '/jellyfin/jf.js', '/jellyfin/player.js', '/jellyfin/web.js', '/jellyfin/app.js']) w.eval(fs.readFileSync(WWW + f, 'utf8'));
   w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
 }
 const guarda = () => { const o = {}; for (let i = 0; i < w.localStorage.length; i++) { const k = w.localStorage.key(i); o[k] = w.localStorage.getItem(k); } return o; };

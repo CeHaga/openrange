@@ -1,0 +1,30 @@
+/* OpenRange — small fixes over Nuvio's CSS (loaded after css/bundle.css). */
+
+/* Buttons and fields take the app's font: the TV's own font misplaces accents (ê, â, ô). */
+button, input, select, textarea { font-family: inherit; }
+
+/* Player → Audio: the chosen track, when focused, got the focus background with the dark "selected" text, and its
+   name was 18px in the 1080p frame (12px on the TV). */
+.player-audio-track-list .player-dialog-item.selected.focused { background: var(--player-secondary); border-color: var(--player-focus-ring); }
+.player-audio-track-list .player-dialog-item-main { font-size: var(--player-overlay-body-font, 32px); line-height: 1.2; }
+.player-audio-track-list .player-dialog-item-sub { font-size: var(--player-overlay-small-font, 26px); }
+
+/* The video plays in index.html, under this frame (plataforma.js): while one is loaded, the frame lets it show. */
+html.or-video-fora, html.or-video-fora body, html.or-video-fora #app, html.or-video-fora #player { background: transparent !important; }
+
+/* Subtitles drawn by plataforma.js (the TV's cue renderer uses its own font: misplaced circumflex). Sizes are for the
+   1080p frame; Nuvio's subtitle settings come in through its --player-subtitle-* variables. */
+#or-legendas { position: absolute; left: 6%; right: 6%; bottom: calc(7% + var(--player-subtitle-clearance, 0px)); z-index: 4;
+  text-align: center; pointer-events: none; font-size: 50px; line-height: 1.25;
+  font-family: var(--player-subtitle-font-family, "NuvioSubtitleRegular", "Roboto", Arial, sans-serif);
+  -webkit-transform: translateY(var(--player-subtitle-offset, 0px)); transform: translateY(var(--player-subtitle-offset, 0px)); }
+#or-legendas .or-cue { display: inline-block; padding: 0 12px; white-space: pre-line; font-size: var(--player-subtitle-font-size, 100%);
+  color: var(--player-subtitle-color, #fff); font-weight: var(--player-subtitle-font-weight, 500);
+  text-shadow: var(--player-subtitle-shadow, 0 0 2px #000, 0 0 4px #000); background: var(--player-subtitle-background, transparent); }
+
+/* our notice (plataforma.js aviso()): top centre, over Nuvio and its player */
+#or-aviso { position: fixed; left: 50%; top: 60px; max-width: 1200px; -webkit-transform: translateX(-50%); transform: translateX(-50%);
+  z-index: 2147483000; padding: 22px 34px; border-radius: 14px; background: rgba(20, 20, 24, .94); color: #fff;
+  font-size: 30px; line-height: 1.35; font-weight: 400; box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
+  visibility: hidden; }  /* not display:none: its text keeps the app font loaded (Chrome 56 hides text until then) */
+#or-aviso.visivel { visibility: visible; }

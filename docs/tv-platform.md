@@ -64,11 +64,38 @@ Evidence: `notes/archive/achados-2026-11.md` (grep by time, e.g. `18:53`).
 ## Video — only `<video src>` (native hardware player)
 - Direct play: containers mp4, mkv, mpegts, webm. Video H.264 ≤ 1080p60, HEVC 8/10-bit ≤ 1080p, VP9 (webm).
   Audio AAC ≤ 5.1, AC-3, E-AC-3, MP3, FLAC, Opus (webm).
-- Not supported: 4K (audio plays, picture black), DTS, Vorbis. AV1 untested.
+- Not supported: 4K (audio plays, picture black), AV1 (same: sound only, black picture; 2026-12-03, 1080p 10-bit),
+  DTS, Vorbis. `videoWidth` still reports a size for them.
+- The native player gives up on a file whose first byte takes ~6 s (`MEDIA_ERR_SRC_NOT_SUPPORTED`, code 4; seen twice
+  with debrid links through the PC, 6.3/6.4 s) → the PC keeps each file's first 1 MB and answers from it at once.
+- Seeking right after a new `src`'s `loadedmetadata`, before it has played, can wedge the player for good
+  (readyState 1, data keeps flowing or no request at all; Nuvio reports `startup-stall`); a seek during playback takes
+  ~1 s. Seen repeatedly after a src swap, and once on Nuvio's own resume (AV1 file, so maybe codec-related).
+- Chrome 56 has no `font-display`: text in a web font that isn't loaded yet is invisible for up to 3 s (an empty
+  notice box on the TV) → keep such an element in the DOM from the start (hidden with `visibility`, not `display`).
+- `fetch` with a Range header to another origin (debrid video hosts) fails on CORS: anything that must read a video's
+  bytes in the page (e.g. the OpenSubtitles hash) goes through the PC.
+- MKV with several audio tracks: plays one (the first flagged default, else the first) and `audioTracks` lists only
+  that one, labelled "Audio Track" (setting `enabled` does nothing useful). Hiding the other audio tracks in the header
+  (TrackType 0x21, as for subtitles) stalls it (readyState 1); swapping TrackNumbers between its track and the wanted
+  one (same CodecID) plays the wanted one (2026-12-03, EAC3 en → fr confirmed by ear).
 - Native HLS: **TS segments only** (fMP4 → `MEDIA_ERR_SRC_NOT_SUPPORTED`).
 - Subtitles: external WebVTT via `<track>` loads fine, but the native cue renderer uses the TV font (misplaced
   circumflex) → track in `hidden` mode, cues drawn by `player.js` in `#legenda-tela` with Noto Sans. Image subs → burn in.
+- Embedded MKV/WebM text subtitles: the native player draws the file's default one by itself and exposes no
+  `textTracks`, so a page can't turn it off; a track kept in the header for it to draw is NOT drawn either
+  (2026-12-03, "mantida a 18ª" → nothing). → the PC hides every embedded subtitle in the Tracks header on the way
+  (`tools/mkvfiltro.py`, `/api/video`, Nuvio's `/openrange/video`) and extracts their text from the clusters it
+  proxies (`/api/video/legenda`, polled); the page draws the user's pick itself.
+- Text fields: the TV has its own on-screen keyboard (white, alphabetical) that opens on OK in an editable
+  `<input>`, ahead of the page's key handlers (2026-12-03, two keyboards in Nuvio). A `readOnly` field doesn't open it
+  (Nuvio's `teclado.js`, AIOStreams' TV mode).
 - `canPlayType` is not the truth: in QJY it says no to HEVC, yet `<video src>` plays HEVC (test by playing).
+- Video inside a CSS-transformed (scaled) iframe: Nuvio playback was heavy and crashed the app, once rebooting the
+  TV (2026-12-03); the video is now kept in the top page, unscaled (fix not yet confirmed on the TV).
+- Unloading a playing `<video>` (`removeAttribute('src')` + `load()`) can block the main thread for seconds
+  (Nuvio 2026-12-03: 1.1 s and 7.3 s, HEVC from the PC proxy, connection already closed) → defer it until the next
+  screen has been drawn.
 - First frame 1.5–2.7 s, seek 0.3–1.7 s. `videoWidth`, fps and dropped-frame counters are meaningless on
   the native player (they show the box size / zeros).
 - **Never MSE** (hls.js/dash.js/Shaka): ~30% dropped frames and stall loops after seek.
@@ -87,3 +114,25 @@ protected content; Netflix/Crunchyroll-type services are out of reach this way.
   `EnableDirectPlay=false` and bitrate caps and always answers DirectPlay. The client detects it, says so, and
   hides the quality options for that server.
 - `/MediaSegments` is empty without a plugin → skip-intro falls back to chapter names.
+- The user's own server (AIOStreams endpoint) serves its own React/Tailwind 3 web UI at `<base>/web/` (not
+  jellyfin-web), assets at the site root (`/jellyfin-web/static/…`). As shipped it does not parse on Chrome 56; after
+  the proxy's conversion it runs (Chromium 56 simulator). Stock jellyfin-web 10.10.7 runs on Chrome 56 as is.
+- Chrome 56 lacks (seen with converted modern UIs): CSS grid (57), flex `gap` (84), `rgb(R G B / a)` (65),
+  `min()/max()/clamp()` (79), `env()` (69), `dvh/svh`, logical properties (`margin-inline-start`, 69+),
+  `aspect-ratio` (88), `:is/:where` (88), `:focus-visible`, unprefixed `mask-image` (only `-webkit-mask-*`),
+  `place-*` shorthands (59; and `align-content` is skipped on a one-line abspos flexbox), `content-visibility` (85),
+  `#rrggbbaa`/`#rgba` (62), empty custom properties without a space (`--x:;` is dropped, `--x: ;` works) and
+  empty `var(--x,)` fallbacks (Tailwind's ring/gradient chains die on both);
+  JS: DOMRect (61; `getBoundingClientRect()` returns a ClientRect, without `x`/`y`), DOMMatrix (WebKitCSSMatrix exists),
+  `focus({preventScroll})` (64; options ignored, it scrolls), page scrolling through `<body>` (`scrollingElement`;
+  `documentElement.scrollTop` reads 0 and ignores writes until 61), `animation.effect` (75),
+  `IntersectionObserverEntry.isIntersecting` (58), `scrollTo({…})` (61), `animation.finished/ready` and
+  `getAnimations` (84; `element.animate()` exists, its result is an EventTarget, no `window.Animation`), Intl.ListFormat/
+  RelativeTimeFormat/PluralRules/DisplayNames/Locale/Segmenter, BigInt, RegExp `\p{…}`, ResizeObserver, AbortController.
+  Custom properties (49) and `:-webkit-any()` work, but a custom property changed in an ancestor's `style` attribute
+  doesn't restyle descendants already drawn (seen in the Chrome 56 simulator with Nuvio's subtitle settings; new
+  elements take the new value).
+- QJY has WebAssembly (stock Chromium 56 only behind a flag) with **non-configurable** `CompileError/LinkError/
+  RuntimeError`: core-js 3 dies redefining them (for `Error.cause`) unless the define is guarded (jfweb_compat PREAMBULO,
+  Nuvio's `openrange/plataforma.js`). Without the guard, polyfills after that point are missing (e.g. `Object.fromEntries`).
+  The simulator emulates it on every page (`cdp.js` `c.comoTV()`).

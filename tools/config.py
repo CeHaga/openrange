@@ -34,6 +34,8 @@ if not ARQ.exists() and ARQ_ANTIGO.is_file():
         ARQ = ARQ_ANTIGO
 REDE_ENV = RAIZ / "config" / "rede.env"
 REDIRECTS_TXT = RAIZ / "config" / "redirects.txt"
+# apps installed from repositories (tools/repos.py): http://<repo>.apps.openrange.lan/ → this PC, one origin per repo
+DOMINIO_APPS = "apps.openrange.lan"
 INICIO_JSON = RAIZ / "config" / "inicio.json"
 ULTIMO_IP = RAIZ / "cache" / "ultimo-pc-ip"
 PROIBIDOS = ("netflix", "nflx")
@@ -45,7 +47,7 @@ PADRAO = {
     "rede": {"tv_ip": "", "pc_ip": "auto", "interface": "auto", "gateway": "auto", "zona_firewall": "auto"},
     "redirects": ["api-portal-v3.netrange.com", "ver.netrange.com"],
     "dns": {"embutido": True, "upstreams": ["1.1.1.1", "8.8.8.8"]},
-    "portas": {"dns": 53, "http": 80, "https": 443, "celular": 8090},
+    "portas": {"dns": 53, "http": 80, "https": 443, "celular": 8090, "jfweb": 8097},
     "launcher": {"favoritos": [], "substituir_loja": True},
     "logs": {"max_mb": 5, "manter": 3},
 }
@@ -279,6 +281,7 @@ def main():
         for k, v in (("PC_IP", r["pc_ip"]), ("TV_IP", r["tv_ip"]), ("IFACE", r["interface"]), ("GATEWAY", r["gateway"]),
                      ("FW_ZONE", r["zona_firewall"]), ("PORTA_DNS", cfg["portas"]["dns"]), ("PORTA_HTTP", cfg["portas"]["http"]),
                      ("PORTA_HTTPS", cfg["portas"]["https"]), ("PORTA_CELULAR", cfg["portas"]["celular"]),
+                     ("PORTA_JFWEB", cfg["portas"]["jfweb"]),
                      ("DNS_EMBUTIDO", "1" if cfg["dns"]["embutido"] else "0"),
                      ("REDIRECTS", " ".join(cfg["redirects"]))):
             print(f"{k}='{v}'")

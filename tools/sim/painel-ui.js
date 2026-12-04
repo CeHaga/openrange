@@ -52,7 +52,12 @@ const ok = (cond, msg) => { if (!cond) console.log('ERRO ui: ' + msg); return co
     await espera(600);
     const depois = [...d.querySelectorAll('#lista-apps .secao-titulo')].map((t) => t.firstChild.textContent.trim());
     ok(depois.indexOf('Testes') === titulos.indexOf('Testes') - 1, 'apps: subir seção: ' + depois);
-    const remover = [...d.querySelectorAll('#lista-apps .app')].find((a) => /App da UI/.test(a.textContent)).querySelector('.perigo');
+    const linhaUi = () => [...d.querySelectorAll('#lista-apps .app')].find((a) => /App da UI/.test(a.textContent));
+    clicar([...linhaUi().querySelectorAll('button')].find((b) => b.textContent === 'Ocultar')); await espera(600);
+    ok(/oculto/.test(linhaUi().querySelector('b').textContent) && [...linhaUi().querySelectorAll('button')].some((b) => b.textContent === 'Mostrar'),
+       'apps: Ocultar devia marcar o app como oculto');
+    ok(/Nenhum repositório/.test($('#lista-repos').textContent) && $('#repo-url'), 'apps: seção de repositórios vazia');
+    const remover = linhaUi().querySelector('.perigo');
     clicar(remover); await espera(600);
     ok(d.querySelectorAll('#lista-apps .app').length === antes, 'apps: remover');
     console.log('## ui apps: ' + antes + ' apps · seções ' + titulos.join(', ') + ' → ' + depois.join(', ') + ' · removido de volta');

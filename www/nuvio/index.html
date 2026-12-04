@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- Nuvio TV on OpenRange: Nuvio is laid out for a 1920x1080 TV (Tizen/webOS force that viewport; ~1000 vw/vh sizes,
+     media queries, innerWidth). This TV shows pages at 1280x720, so the app runs in a 1920x1080 frame (app.html)
+     scaled to the screen: inside it everything measures as on a 1080p TV. Keys go to the frame (focused on load;
+     a key that lands here is passed on). Nuvio's video plays here, unscaled, under the frame (openrange/plataforma.js).
+     Served by tools/portal.py, which fills {PC_IP}. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1280, height=720, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Nuvio TV</title>
+  <script>window.__orNuvioQuadro = true;   /* openrange/plataforma.js (in the frame) moves Nuvio's <video> here */</script>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+    #nuvio { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; background: transparent;
+             transform-origin: 0 0; }
+    /* Nuvio's player video, moved here by openrange/plataforma.js: full screen and unscaled, under the frame */
+    #videoPlayer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <iframe id="nuvio" src="app.html" allow="autoplay; fullscreen"></iframe>
+  <script>
+    (function () {
+      'use strict';
+      var f = document.getElementById('nuvio');
+      function escala() {
+        var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080) || (2 / 3);
+        f.style.transform = 'scale(' + s + ')';
+        f.style.webkitTransform = 'scale(' + s + ')';
+      }
+      function focar() { try { f.focus(); f.contentWindow.focus(); } catch (e) {} }
+      escala();
+      window.addEventListener('resize', escala);
+      f.addEventListener('load', focar);
+      // a key that reaches this page (focus lost): focus the frame and hand the key to the app
+      document.addEventListener('keydown', function (ev) {
+        focar();
+        try {
+          var d = f.contentDocument, alvo = d.activeElement || d.body;
+          var k = new f.contentWindow.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: ev.key, code: ev.code });
+          Object.defineProperty(k, 'keyCode', { get: function () { return ev.keyCode; } });
+          Object.defineProperty(k, 'which', { get: function () { return ev.keyCode; } });
+          alvo.dispatchEvent(k);
+        } catch (e) {}
+        ev.preventDefault();
+      }, true);
+    })();
+  </script>
+</body>
+</html>

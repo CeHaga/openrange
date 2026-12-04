@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- Nuvio TV on OpenRange: Nuvio's official web build (downloaded by tools/nuvio.py into apps-repos/nuviotv/) started
+     on its "browser" platform with OpenRange's layer (plataforma.js). Runs inside index.html's 1920x1080 frame.
+     Served by tools/portal.py, which fills {PC_IP} and {FUSO_MIN}. Same order as Nuvio's own index/main.js: legacy
+     features, boot guard, core-js, env, app bundle. -->
+<html lang="en" class="no-flex-gap no-css-grid no-css-math no-backdrop-filter no-aspect-ratio">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Nuvio TV</title>
+  <script>window.__OPENRANGE__ = { pc: "{PC_IP}", fuso: Number("{FUSO_MIN}") || 0 };</script>
+  <script src="openrange/plataforma.js"></script>
+  <script src="assets/runtime/legacy-features.js"></script>
+  <script src="openrange/grade.js"></script>
+  <script src="openrange/teclado.js"></script>
+  <link rel="stylesheet" href="css/bundle.css" />
+  <link rel="stylesheet" href="openrange/ajustes.css" />
+</head>
+<body>
+  <script src="boot-guard.js"></script>
+  <script defer src="core-js.bundle.js" onerror="window.NuvioBootGuard &amp;&amp; window.NuvioBootGuard.scriptFailed(this.src)"></script>
+  <script defer src="openrange/depois-corejs.js"></script>
+  <script defer src="nuvio.env.js" onerror="window.NuvioBootGuard &amp;&amp; window.NuvioBootGuard.scriptFailed(this.src)"></script>
+  <script defer src="app.bundle.js" onerror="window.NuvioBootGuard &amp;&amp; window.NuvioBootGuard.scriptFailed(this.src)"></script>
+</body>
+</html>
