@@ -49,6 +49,7 @@ PADRAO = {
     "dns": {"embutido": True, "upstreams": ["1.1.1.1", "8.8.8.8"]},
     "portas": {"dns": 53, "http": 80, "https": 443, "celular": 8090, "jfweb": 8097},
     "launcher": {"favoritos": [], "substituir_loja": True},
+    "conversao": {"ativa": True},             # the PC converts what the TV can't play (tools/conversao.py)
     "logs": {"max_mb": 5, "manter": 3},
 }
 

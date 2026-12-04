@@ -36,7 +36,7 @@ const streams = [{ Index: 0, Type: 'Video', Codec: 'hevc', Width: 1920, Height: 
   { Index: 1, Type: 'Audio', Codec: 'ac3', DisplayTitle: 'Português AC3 5.1' }, { Index: 2, Type: 'Audio', Codec: 'dts', DisplayTitle: 'English DTS 5.1' },
   { Index: 3, Type: 'Subtitle', Codec: 'srt', DisplayTitle: 'Português SRT', Language: 'por', DeliveryMethod: 'External', DeliveryUrl: '/Videos/m1/ms1/Subtitles/3/0/Stream.vtt' },
   { Index: 4, Type: 'Subtitle', Codec: 'pgssub', DisplayTitle: 'English PGS', DeliveryMethod: 'Encode' }];
-let qcPolls = 0; const consultas = [], legendasPedidas = [];
+let qcPolls = 0; const consultas = [], legendasPedidas = [], decisoes = [];
 function rota(m, u, corpo) {
   const p = u.pathname, q = Object.fromEntries(u.searchParams);
   if (p === '/api/inicio') return { fuso_min: -180 };
@@ -82,6 +82,10 @@ function rota(m, u, corpo) {
           { Index: 3, Type: 'Subtitle', Codec: 'subrip', DisplayTitle: 'English (embutida)', Language: 'eng', DeliveryMethod: 'Embed', IsTextSubtitleStream: true },
           { Index: 4, Type: 'Subtitle', Codec: 'subrip', DisplayTitle: 'Portuguese (embutida)', Language: 'por', DeliveryMethod: 'Embed', IsTextSubtitleStream: true }] }] };
     }
+    if (b.MediaSourceId === 'ms4') {     // AV1: the TV can't decode it → the PC converts it (HLS)
+      return { PlaySessionId: 'ps' + pedidos.length, MediaSources: [{ Id: 'ms4', Container: 'mkv', SupportsDirectPlay: true, SupportsDirectStream: true,
+        DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: [Object.assign({}, streams[0], { Codec: 'av1' }), streams[1]] }] };
+    }
     if (b.MediaSourceId === 'ms2') {     // AIOStreams-like: every version comes back, whatever was asked for
       return { PlaySessionId: 'ps' + pedidos.length, MediaSources: [
         { Id: 'ms1', Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: streams },
@@ -110,6 +114,14 @@ w.XMLHttpRequest = function () {
         const leg = +u.searchParams.get('leg'), desde = +u.searchParams.get('desde');
         const todas = leg === 1 ? [[1, 5, 'Linha embutida']] : [[1, 5, 'Embedded line']];
         x.status = 200; x.responseText = JSON.stringify({ n: todas.length, cues: todas.slice(desde) });
+        x.onload && x.onload();
+      }, 2);
+    }
+    if (u.pathname === '/api/video/decidir') {            // the PC's verdict: convert (HLS) only what the TV can't play
+      decisoes.push((u.searchParams.get('aud') || '-') + (u.searchParams.get('conv') ? ' conv' : ''));
+      return st(() => {
+        x.status = 200;
+        x.responseText = JSON.stringify(u.searchParams.get('conv') ? { hls: '/api/hls/0123456789abcdef0123/index.m3u8', motivo: 'vídeo AV1' } : {});
         x.onload && x.onload();
       }, 2);
     }
@@ -379,6 +391,15 @@ w.addEventListener('error', (e) => console.log('ERRO JS:', e.message));
         !ext || src2 !== src || !desenhada2 || desenhada2 === desenhada) {
       console.log('ERRO MKV: legendas do arquivo ocultas para a TV (leg=-1), a embutida lida pelo PC e desenhada por nós, troca sem reiniciar');
     }
+    tecla(8); await espera(120); servidorSemConversao = false;
+  }
+  { // a video the TV can't decode (AV1): the client asks the PC (/api/video/decidir) and plays the HLS it makes
+    decisoes.length = 0; servidorSemConversao = true;
+    w.jfPlayer.tocar(mov(9, { MediaSources: [{ MediaStreams: streams }], Chapters: [] }), 0, null, { mediaSourceId: 'ms4' });
+    await espera(80); fire('loadedmetadata'); fire('playing'); await espera(40);
+    const src = vid.getAttribute('src') || '';
+    show('AV1 → ' + src + ' · decisões: ' + JSON.stringify(decisoes));
+    if (src !== '/api/hls/0123456789abcdef0123/index.m3u8' || !decisoes.some((x) => / conv$/.test(x))) console.log('ERRO AV1: convertido pelo PC (HLS)');
     tecla(8); await espera(120); servidorSemConversao = false;
   }
   console.log('\n## pedidos à API'); pedidos.forEach(p => console.log('  ' + p));

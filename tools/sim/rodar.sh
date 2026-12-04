@@ -7,6 +7,7 @@
 #                                  (tools/sim/painel.py + painel-ui.js, on a temp copy of the project) and the
 #                                  web-mode proxy against a fake server (tools/sim/jfweb.py) and /api/video
 #                                  hiding a MKV's own subtitles (tools/sim/mkvfiltro.py, ffmpeg)
+#                                  PC conversion of AV1/4K/HDR into HLS (tools/sim/conversao.py, ffmpeg)
 #   tools/sim/rodar.sh [-v] tudo   also the tests against the local TEST Jellyfin (tools/sim/jellyfin-teste.sh,
 #                                  started here if it is down and stopped again at the end; token from tools/jf-perfil.py);
 #                                  login/pairing tests need JF_USUARIO/JF_SENHA (env, or ~/.cache/openrange/sim.env);
@@ -50,6 +51,7 @@ r "firewall: regras de IP antigo da TV" "ERRO|ok" "$AQUI/firewall.sh"
 r "painel de controle (API + página)" "ERRO|^## |ok$" timeout 240 python3 "$AQUI/painel.py"
 r "modo web: proxy (servidor falso)" "ERRO|^ok$" timeout 60 python3 "$AQUI/jfweb.py"
 r "vídeo MKV sem as legendas do arquivo (/api/video)" "ERRO|mkv ok|pulado" timeout 120 python3 "$AQUI/mkvfiltro.py"
+r "conversão pelo PC do que a TV não toca (HLS)" "ERRO|conversão ok|pulado" timeout 300 python3 "$AQUI/conversao.py"
 
 if (( TUDO )); then
   if ! "$AQUI/jellyfin-teste.sh" ativo; then

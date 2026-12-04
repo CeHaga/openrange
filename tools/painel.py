@@ -227,6 +227,18 @@ def _consulta_dns(nome, servidor, porta, tempo=2.0):
 
 
 # --- endpoints --------------------------------------------------------------------------------------
+def _conversao():
+    try:
+        import conversao                                # same process as the portal: its live state
+        e = conversao.estado()
+        if e["disponivel"] and not e["codificador"]:
+            conversao.codificador()                     # tested once (a 0.2 s encode)
+            e = conversao.estado()
+        return e
+    except Exception:
+        return None
+
+
 def estado():
     cfg = config.carregar(regerar_antigos=False)
     rede = cfg["rede"]
@@ -239,6 +251,7 @@ def estado():
         "pc_ip": rede["pc_ip"], "tv_ip": rede["tv_ip"], "interface": rede["interface"], "gateway": rede["gateway"],
         "auto": cfg["_auto"], "portas": cfg["portas"], "redirects": cfg["redirects"], "problemas": cfg["_problemas"],
         "dns_embutido": dns is not None,
+        "conversao": _conversao(),
         "tv": {"ping": _ping_tv(rede["tv_ip"]), "http": TV["http"] or None, "http_caminho": TV["http_caminho"],
                "inicio": TV["inicio"] or None, "dns": ultimo_dns[0] if ultimo_dns else None,
                "dns_nome": ultimo_dns[1] if ultimo_dns else "", "ua": TV["ua"]},
@@ -277,6 +290,7 @@ def ler_config():
     return {"rede": {"tv_ip": b["rede"].get("tv_ip", ""), "pc_ip": b["rede"].get("pc_ip", "auto")},
             "redirects": b.get("redirects", []), "dns": b.get("dns", {}),
             "launcher": {"substituir_loja": b.get("launcher", {}).get("substituir_loja", True)},
+            "conversao": {"ativa": (b.get("conversao") or {}).get("ativa", True)},
             "logs": b.get("logs", {}), "portas": b.get("portas", {})}
 
 
@@ -304,6 +318,9 @@ def salvar_config(novo):
             b.setdefault("dns", {})["upstreams"] = ups
     if "embutido" in dns:
         b.setdefault("dns", {})["embutido"] = bool(dns["embutido"])
+    conv = novo.get("conversao") or {}
+    if "ativa" in conv:                                 # read on every video request: no restart needed
+        b.setdefault("conversao", {})["ativa"] = bool(conv["ativa"])
     lan = novo.get("launcher") or {}
     if "substituir_loja" in lan:
         b.setdefault("launcher", {})["substituir_loja"] = bool(lan["substituir_loja"])

@@ -89,6 +89,7 @@ def _filhos(b, ini, fim):
 
 
 ID_VIDEO, ID_LARGURA, ID_ALTURA = 0xE0, 0xB0, 0xBA
+ID_COR, ID_TRANSFERENCIA = 0x55B0, 0x55BA          # Colour, TransferCharacteristics (16 = PQ, 18 = HLG: HDR)
 
 
 def _entradas(cabeca):
@@ -106,7 +107,7 @@ def _entradas(cabeca):
         for fid, _, fd, ft in _filhos(cabeca, d, d + t):
             if fid != ID_ENTRY or ft is None:
                 continue
-            e = {"tipo": None, "codec": "", "lingua": "eng", "nome": "", "largura": 0, "altura": 0, "padrao": 1}
+            e = {"tipo": None, "codec": "", "lingua": "eng", "nome": "", "largura": 0, "altura": 0, "padrao": 1, "hdr": False}
             for cid, _, cd, ct in _filhos(cabeca, fd, fd + ft):
                 texto = lambda: bytes(cabeca[cd:cd + ct]).rstrip(b"\0").decode("utf-8", "replace")
                 if cid == ID_TIPO and ct and ct <= 8:
@@ -123,6 +124,10 @@ def _entradas(cabeca):
                     for vid, _, vd, vt in _filhos(cabeca, cd, cd + ct):
                         if vid in (ID_LARGURA, ID_ALTURA) and vt and vt <= 8:
                             e["largura" if vid == ID_LARGURA else "altura"] = int.from_bytes(cabeca[vd:vd + vt], "big")
+                        elif vid == ID_COR and vt:
+                            for kid, _, kd, kt in _filhos(cabeca, vd, vd + vt):
+                                if kid == ID_TRANSFERENCIA and kt and kt <= 8:
+                                    e["hdr"] = int.from_bytes(cabeca[kd:kd + kt], "big") in (16, 18)
             yield e
 
 
@@ -138,7 +143,12 @@ def video_da_cabeca(cabeca):
     if not v:
         return None
     audios = [e for e in todas if e["tipo"] == TIPO_AUDIO]
-    return {"codec": v["codec"], "largura": v["largura"], "altura": v["altura"], "audio_tv": _audio_da_tv(audios),
+    try:
+        duracao = duracao_de(cabeca)
+    except Erro:
+        duracao = 0.0
+    return {"codec": v["codec"], "largura": v["largura"], "altura": v["altura"], "hdr": v["hdr"], "duracao": duracao,
+            "audio_tv": _audio_da_tv(audios),
             "audios": [{"codec": e["codec"], "lingua": lingua_web(e), "nome": e["nome"], "padrao": e["padrao"],
                         "trocavel": audio_trocavel(audios, i)} for i, e in enumerate(audios)]}
 
@@ -203,6 +213,23 @@ def _compressao(b, ini, fim):
                     ajustes = bytes(b[kd:kd + kt])
             return ("zlib", None) if algo == 0 else ("tira", ajustes) if algo == 3 else ("?", None)
     return None
+
+
+def duracao_de(cabeca):
+    """The Segment's Duration in seconds (Info → Duration × TimestampScale), 0 if the header doesn't say."""
+    import struct
+    seg = next(((d, t) for eid, _, d, t in _filhos(cabeca, 0, len(cabeca)) if eid == ID_SEGMENT), None)
+    if seg:
+        fim = len(cabeca) if seg[1] is None else min(len(cabeca), seg[0] + seg[1])
+        for eid, _, d, t in _filhos(cabeca, seg[0], fim):
+            if eid == ID_CLUSTER:
+                break
+            if eid == ID_INFO and t:
+                for cid, _, cd, ct in _filhos(cabeca, d, min(d + t, len(cabeca))):
+                    if cid == 0x4489 and ct in (4, 8):
+                        v = struct.unpack(">f" if ct == 4 else ">d", bytes(cabeca[cd:cd + ct]))[0]
+                        return max(0.0, v * escala_de(cabeca) / 1e9)
+    return 0.0
 
 
 def escala_de(cabeca):

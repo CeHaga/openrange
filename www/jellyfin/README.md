@@ -31,6 +31,9 @@ TV platform rules: `docs/tv-platform.md`. Status/roadmap: `notes/STATE.md`. Old 
   burned in (restarts playback). A MKV's own text subtitles: the file plays through `/api/video?…&leg=-1` (all hidden
   from the TV, which would draw its default one and nothing else) and their text comes from `/api/video/legenda`,
   polled while it plays (`acompanharLegenda`); image ones show a notice.
+- Direct play of what the TV can't decode (AV1, > 1080p, HDR, DTS/TrueHD…; the user's server can't transcode):
+  `player.js` asks the PC (`decidirPc` → `/api/video/decidir?u=…&aud=N[&conv=1]`; `conv=1` when the server's stream
+  info already says so) and plays the HLS playlist it answers (`tools/conversao.py`); `{}` → plays as before.
 - Videos shorter than the server's `MinResumeDurationSeconds` (set to 30 s) never show in "Continuar assistindo".
 - Caps: direct play 120 Mb/s, transcode 20 Mb/s (`VideoBitrate` in the URL); lower qualities also set
   `MaxWidth/MaxHeight` (720p ≤ 6 Mb/s, 480p ≤ 1.5 Mb/s), the server doesn't lower resolution from bitrate alone.

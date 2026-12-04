@@ -59,8 +59,30 @@
     return location.protocol + '//' + location.host + VIA + encodeURIComponent(url);
   }
   function original(url) {           // the addon's URL (fully encoded in ours, so the first & ends it: &aud=…)
+    if (typeof url === 'string' && convertidos[url.split('?')[0]]) return convertidos[url.split('?')[0]];
     var i = typeof url === 'string' ? url.indexOf(VIA) : -1;
     return i < 0 ? url : decodeURIComponent(url.slice(i + VIA.length).split('&')[0]);
+  }
+  // A file this TV can't play (AV1, 4K, HDR, DTS…) is converted by the PC into HLS (tools/conversao.py), when that
+  // is on in the control panel. The TV's player takes HLS only from a URL with "m3u8" in it (2026-12-04: a redirect
+  // from our URL to the playlist failed), so the PC is asked before the src is set — synchronously, as src is a
+  // setter; the PC answers within 5 s whatever happens. Nuvio still reads the addon's URL back (convertidos).
+  var convertidos = {};
+  function destino(url, aud) {
+    var pc = location.protocol + '//' + location.host + VIA + encodeURIComponent(url) + (aud >= 0 ? '&aud=' + aud : '');
+    try {
+      var x = new XMLHttpRequest(), t0 = Date.now();
+      x.open('GET', LEG + 'decidir?u=' + encodeURIComponent(url) + (aud >= 0 ? '&aud=' + aud : ''), false);
+      x.send();
+      var r = x.status === 200 ? JSON.parse(x.responseText) : {};
+      if (r && r.hls) {
+        var hls = location.protocol + '//' + location.host + r.hls;
+        convertidos[hls.split('?')[0]] = url;
+        enviar('log', 'fonte convertida pelo PC (' + r.motivo + '), decidido em ' + (Date.now() - t0) + ' ms');
+        return hls;
+      }
+    } catch (e) {}
+    return pc;
   }
   var dSrc = w.HTMLMediaElement && Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
   ['HTMLMediaElement', 'HTMLSourceElement'].forEach(function (nome) {
@@ -70,6 +92,8 @@
       get: function () { return original(d.get.call(this)); },
       set: function (v) {
         var pc = viaPc(v, this.type), el = this;
+        soltarSeek(el);
+        if (pc) pc = destino(v, -1);
         d.set.call(this, pc || v);
         if (el instanceof HTMLMediaElement) legendasDoArquivo(el, pc ? v : '');
         else setTimeout(function () { if (el.parentNode instanceof HTMLMediaElement) legendasDoArquivo(el.parentNode, pc ? v : ''); }, 0);
@@ -134,8 +158,8 @@
       for (var i = 0; i < velhas.length; i++) velhas[i].parentNode.removeChild(velhas[i]);
     }, url ? 'removetrack' : '');
     var meu = video.__orArquivo = { url: url, faixas: [] }, tentativas = 0, u = encodeURIComponent(url);
-    if (!url) return;
     video.addEventListener('playing', function tocou() { video.removeEventListener('playing', tocou); meu.tocou = true; });
+    if (!url) return;
     function por(f) {
       if (f.el.readyState !== 2 || !f.el.track) return;   // cues added before the (empty) file loaded would be dropped
       var C = w.VTTCue || w.TextTrackCue;
@@ -158,8 +182,15 @@
       });
       setTimeout(acompanhar, 2500);
     }
-    // what this TV can't decode plays as sound over a black picture (TV 2026-12-03: an AV1 1080p source): say so
-    function avisarSeIncompativel(v) {
+    // what this TV can't decode plays as sound over a black picture (TV 2026-12-03: an AV1 1080p source). The PC
+    // converts it (tools/conversao.py: the file's request was redirected to an HLS conversion) unless that is off in
+    // the control panel: then say so and suggest another source.
+    function avisarSeIncompativel(v, conv) {
+      if (conv) {
+        enviar('log', 'fonte convertida pelo PC: ' + conv.motivo + ' (' + conv.codificador + ')');
+        aviso('Esta fonte (' + conv.motivo + ') não toca direto nesta TV: o PC está convertendo. Avançar pode levar alguns segundos.', 8000);
+        return;
+      }
       if (!v || !v.codec) return;
       var motivo = /^V_AV1/.test(v.codec) ? 'o vídeo desta fonte é AV1' : v.largura > 1920 || v.altura > 1088 ? 'esta fonte é ' + (v.largura >= 3800 ? '4K' : v.largura + '×' + v.altura) : '';
       if (!motivo) return;
@@ -173,7 +204,7 @@
       json(LEG + 'legendas?u=' + u, function (r) {
         if (video.__orArquivo !== meu) return;
         if (!r || !r.faixas) { if (++tentativas < 30) setTimeout(listar, 1000); return; }
-        avisarSeIncompativel(r.video);
+        avisarSeIncompativel(r.video, r.conversao);
         if (r.video && r.video.audios && r.video.audios.length > 1) audiosDoArquivo(video, meu, r.video);
         emLote(video, function () { r.faixas.forEach(function (x) {
           if (!x.texto) return;
@@ -199,7 +230,8 @@
   // 2026-12-03: a file with Italian and English showed just "Áudio 1" in Nuvio). Nuvio's Audio panel reads
   // video.audioTracks and switches by setting `enabled`: for a file with several, it gets the file's own list, and a
   // choice asks the PC for the file again with that track in place of the TV's (&aud=, tools/mkvfiltro.py), from
-  // the same moment. Only tracks with the TV's own track's codec can take its place (the others aren't listed).
+  // the same moment. Only tracks with the TV's own track's codec can take its place (the others aren't listed), but
+  // a file the PC converts can switch to any of them (the PC marks them all "trocavel").
   var NOMES_AUDIO = { pt: 'Português', 'pt-BR': 'Português (Brasil)', en: 'Inglês', es: 'Espanhol', it: 'Italiano',
     fr: 'Francês', de: 'Alemão', ja: 'Japonês', ko: 'Coreano', zh: 'Chinês', ru: 'Russo', hi: 'Hindi', pl: 'Polonês',
     nl: 'Holandês', sv: 'Sueco', da: 'Dinamarquês', no: 'Norueguês', fi: 'Finlandês', tr: 'Turco', ar: 'Árabe' };
@@ -239,9 +271,43 @@
   // arrives, so during a switch every seek is held (the element's currentTime answers the held value) and made once
   // the file plays, muted until then.
   var dTempo = w.HTMLMediaElement && Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+  // Seeks are gathered as in our Jellyfin client: with its controls hidden Nuvio seeks on every ←/→ press (+10 s
+  // each), and the TV's player runs those seeks one after the other (~1.7 s each, the first blocking the page ~1 s):
+  // 6 presses = the picture back 10 s after the last one, the progress bar frozen meanwhile (TV 2026-12-04, Elle).
+  // Once a file has played, a seek made right after an arrow (or rewind/forward) key waits JUNTAR_MS for the next
+  // one and only the last is made; meanwhile currentTime answers the target, so Nuvio's bar and time move with every
+  // press. Other seeks (resume, Nuvio's own progress-bar preview, which already waits 650 ms) are made at once.
+  var JUNTAR_MS = 700, SETAS = { 37: 1, 39: 1, 412: 1, 417: 1 };
+  w.__orUltimaSeta = 0;
+  document.addEventListener('keydown', function (e) { if (SETAS[e.keyCode]) w.__orUltimaSeta = performance.now(); }, true);
+  function soltarSeek(el) {
+    if (el.__orSeek) { clearTimeout(el.__orSeek.timer); el.__orSeek = null; }
+  }
+  if (dTempo && dTempo.configurable && dTempo.set) {
+    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, enumerable: dTempo.enumerable,
+      get: function () { return this.__orSeek ? this.__orSeek.alvo : dTempo.get.call(this); },
+      set: function (v) {
+        var el = this, a = el.__orArquivo;
+        if (!a || !a.tocou || !isFinite(v) || el.readyState < 1 ||
+            (!el.__orSeek && performance.now() - w.__orUltimaSeta > 300)) { soltarSeek(el); return dTempo.set.call(el, v); }
+        var s = el.__orSeek || (el.__orSeek = { n: 0, t0: performance.now() });
+        s.alvo = Math.max(0, +v);
+        s.n++;
+        clearTimeout(s.timer);
+        s.timer = setTimeout(function () {
+          if (el.__orSeek !== s) return;
+          el.__orSeek = null;
+          var t = performance.now();
+          try { dTempo.set.call(el, s.alvo); } catch (e) {}
+          if (s.n > 1) enviar('log', 'seek: ' + s.n + ' pedidos do Nuvio em ' + Math.round(t - s.t0) + ' ms viraram 1 (' +
+                              Math.round(s.alvo) + ' s; a TV levou ' + Math.round(performance.now() - t) + ' ms para aceitar)');
+        }, JUNTAR_MS);
+      } });
+  }
   function trocarAudio(video, meu, i) {
-    var t = video.currentTime, tocando = !video.paused, t0 = performance.now(), nosso = '&aud=' + i, tocou = false;
+    var t = video.currentTime, tocando = !video.paused, t0 = performance.now(), nosso = 'aud=' + i, tocou = false;
     meu.audio = i;
+    soltarSeek(video);
     if (video.__orTroca) video.__orTroca();                       // a switch still under way gives way to this one
     function nossoAinda() { return video.__orArquivo === meu && (dSrc.get.call(video) || '').slice(-nosso.length) === nosso; }
     function fim() {
@@ -288,7 +354,7 @@
       set: function (v) { if (tocou) dTempo.set.call(video, v); else if (isFinite(v)) t = +v; } });
     ['loadedmetadata', 'playing', 'seeked'].forEach(function (e) { video.addEventListener(e, passo); });
     video.muted = true;
-    dSrc.set.call(video, location.protocol + '//' + location.host + VIA + encodeURIComponent(meu.url) + nosso);
+    dSrc.set.call(video, destino(meu.url, i));
   }
   var dAud = w.HTMLMediaElement && Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'audioTracks');
   if (w.HTMLMediaElement && (!dAud || (dAud.get && dAud.configurable))) {   // Chrome 56 without the flag has none

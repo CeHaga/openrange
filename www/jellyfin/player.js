@@ -307,6 +307,32 @@
   // own default, often English, and its UI hands us no choice). Language and mode: the user's Jellyfin settings,
   // else the TV's language.
   var IDIOMA_TV = { pt: 'por', en: 'eng', es: 'spa', fr: 'fre', de: 'ger', it: 'ita', ja: 'jpn' };
+  // Does the PC convert this file (tools/conversao.py)? {hls, motivo} or null. conv=1 tells the PC what the server's
+  // stream info says (the PC itself only reads MKV headers); aud = the audio track's place among the file's.
+  function decidirPc(url, ms, audioIndex) {
+    var auds = (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Audio'; }).sort(function (a, b) { return a.Index - b.Index; });
+    var ord = -1;
+    auds.forEach(function (s, i) { if (s.Index === audioIndex) ord = i; });
+    var conv = precisaPc(ms, auds[ord >= 0 ? ord : 0]);
+    return new Promise(function (ok) {
+      var x = new XMLHttpRequest();
+      x.open('GET', '/api/video/decidir?u=' + encodeURIComponent(url) + (ord >= 0 ? '&aud=' + ord : '') + (conv ? '&conv=1' : ''), true);
+      x.timeout = 8000;
+      x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (er) {} ok(r && r.hls ? r : null); };
+      x.onerror = x.ontimeout = function () { ok(null); };
+      x.send();
+    });
+  }
+  // What the server's stream info says this TV can't decode (docs/tv-platform.md "Video").
+  function precisaPc(ms, audio) {
+    var vs = (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Video'; })[0];
+    if (!vs) return false;
+    var c = String(vs.Codec || '').toLowerCase();
+    if (c && !/^(h264|avc|hevc|h265|vp9)$/.test(c)) return true;
+    if ((vs.Width || 0) > 1920 || (vs.Height || 0) > 1088) return true;
+    if (vs.VideoRangeType && !/^SDR$/i.test(vs.VideoRangeType)) return true;
+    return !!(audio && /^(dts|truehd|mlp|vorbis|pcm)/i.test(audio.Codec || ''));
+  }
   // Subtitles inside the file, in file order (= the order of the MKV's subtitle tracks).
   function embutidasDe(ms) {
     return (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle' && !s.IsExternal && s.DeliveryMethod !== 'External'; })
@@ -453,11 +479,24 @@
         tv.enviar({ tipo: 'log', msg: 'legendas do arquivo: ' + embutidasDe(ms).length + ', ocultas para a TV e lidas pelo PC' });
       }
       montarLegendas(rep.url);
-      v.src = e.url;
-      var p = v.play();
-      if (p && p.catch) p.catch(function () {});
-      desenharInfo();
-      mostrarOsd(true);
+      // What this TV can't play (AV1, 4K, HDR, DTS…) in a file the server hands out as it is: the PC converts it
+      // (tools/conversao.py), when that is on in the control panel. Asked before src: the TV's player takes HLS
+      // only from a URL with "m3u8" in it.
+      var arquivo = !audioSo && rep.metodo !== 'Transcode' && /\/Videos\/[^/]+\/stream/.test(rep.url) ? rep.url : '';
+      return (arquivo ? decidirPc(arquivo, ms, e.audio) : Promise.resolve(null)).then(function (pc) {
+        if (e !== meu) return;                         // closed or replaced meanwhile
+        if (pc) {
+          e.url = pc.hls;
+          e.convertido = pc.motivo;
+          tv.enviar({ tipo: 'log', msg: 'convertido pelo PC: ' + pc.motivo });
+          tv.aviso('Este vídeo (' + pc.motivo + ') não toca direto nesta TV: o PC está convertendo.', 5000);
+        }
+        v.src = e.url;
+        var p = v.play();
+        if (p && p.catch) p.catch(function () {});
+        desenharInfo();
+        mostrarOsd(true);
+      });
     }).then(null, function (x) {
       U().erro('reprodução', x);
       fechar();

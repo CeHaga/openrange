@@ -61,6 +61,7 @@ import painel  # noqa: E402  (control panel API, M3.3)
 import jfweb  # noqa: E402  (Jellyfin "server web UI" mode: proxy with our bridge, M4.0)
 import repos  # noqa: E402  (apps from GitHub repositories, served on <repo>.apps.openrange.lan)
 import mkvfiltro  # noqa: E402  (MKV with its embedded subtitles switched off, for the TV's player)
+import conversao  # noqa: E402  (what the TV can't play, converted by the PC into HLS, M4.4)
 
 RAIZ = Path(__file__).resolve().parent.parent
 WWW = RAIZ / "www"
@@ -106,7 +107,12 @@ RE_LEGENDA = re.compile(r"/Subtitles/|\.(vtt|srt|ass|ssa|sub)$", re.I)
 LEGENDA_MAX = 8 * 1024 * 1024
 
 
+RE_URL_DE_VIDEO = re.compile(r"(/(?:api|openrange)/video[\w/]*\?)\S+")
+
+
 def mascarar(s):
+    # a video route's query is someone's source URL (debrid/Jellyfin tokens in it): never in the log
+    s = RE_URL_DE_VIDEO.sub(lambda m: m[1] + "…", s)
     return RE_SEGREDO.sub(lambda m: f"{m[0][:4]}…{m[0][-4:]}", s)
 
 
@@ -472,6 +478,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.video()
         if caminho == "/api/video/legenda":
             return self.legenda_do_video()
+        if caminho == "/api/video/decidir":
+            return self.decidir(livre=False)
+        if caminho.startswith("/api/hls/"):
+            return self.hls(caminho)
         return self.estatico(caminho)
 
     def app_de_repo(self, caminho):
@@ -480,6 +490,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.legendas_nuvio(caminho)
         if caminho == "/openrange/video" and self.host == f"nuviotv.{repos.DOMINIO}":
             return self.video(livre=True)
+        if caminho.startswith("/openrange/hls/") and self.host == f"nuviotv.{repos.DOMINIO}":
+            return self.hls(caminho)
         if caminho.startswith("/openrange/controle") and self.host == f"nuviotv.{repos.DOMINIO}":
             return self.controle("GET", caminho, b"")
         alvo = repos.arquivo(self.host, caminho)
@@ -517,11 +529,13 @@ class Handler(BaseHTTPRequestHandler):
             audio = int(q.get("aud", ["-1"])[0])           # Nuvio: the audio track the user chose (plataforma.js)
         except ValueError:
             audio = -1
-        if partes.scheme not in ("http", "https") or not (livre or mkvfiltro.RE_VIDEO.search(partes.path)):
+        # the PC's own ffmpeg reading a source it converts (tools/conversao.py): any URL the TV's request passed
+        interno = q.get("pc", [""])[0] == conversao.SEGREDO and self.client_address[0] == "127.0.0.1"
+        if partes.scheme not in ("http", "https") or not (livre or interno or mkvfiltro.RE_VIDEO.search(partes.path)):
             return self.responder(400, b"url de video invalida", origem="video recusado")
         if livre and not destino_externo(partes.hostname) and os.environ.get("VIDEO_LOCAL") != "1":   # 1: simulation gate
             return self.responder(403, b"destino recusado", origem="video recusado (local)")
-        rotulo = f"{self.client_address[0]} {self.command} /api/video ({partes.hostname}, leg {manter}{', aud %d' % audio if audio >= 0 else ''}, {self.headers.get('Range', 'inteiro')})"
+        rotulo = f"{self.client_address[0]} {self.command} /api/video{' (PC convertendo)' if interno else ''} ({partes.hostname}, leg {manter}{', aud %d' % audio if audio >= 0 else ''}, {self.headers.get('Range', 'inteiro')})"
         t0 = time.time()
 
         def quanto():                                 # how much went out: tells a stalled source from a TV that left
@@ -532,11 +546,13 @@ class Handler(BaseHTTPRequestHandler):
             return (f" ({e.get('bytes', 0) / 1e6:.1f} MB em {time.time() - t0:.0f} s"
                     f"{', 1º byte em %.1f s' % p if p is not None else ', nenhum byte'})")
         try:
-            mkvfiltro.servir(self, url, manter, log=lambda m: log(f"      {m}"), so_cabecalho=self.command == "HEAD",
-                             audio=audio)
-            log(rotulo + " -> ok" + quanto())
+            mkvfiltro.servir(self, url, manter, log=(lambda m: None) if interno else (lambda m: log(f"      {m}")),
+                             so_cabecalho=self.command == "HEAD", audio=audio)
+            if not interno:                           # ffmpeg's own reads (many ranges) only show when they fail
+                log(rotulo + " -> ok" + quanto())
         except (BrokenPipeError, ConnectionResetError):
-            log(rotulo + " -> a TV fechou a conexão" + quanto())
+            if not interno:
+                log(rotulo + " -> a TV fechou a conexão" + quanto())
         except mkvfiltro.Erro as e:
             log(f"{rotulo} -> 502 {e}")
             self.responder(502, str(e).encode(), origem="video falhou")
@@ -545,6 +561,77 @@ class Handler(BaseHTTPRequestHandler):
             self.responder(e.code, b"", origem="video: origem recusou")
         except (urllib.error.URLError, OSError) as e:
             log(f"{rotulo} -> falhou: {getattr(e, 'reason', e)}")
+
+    def decidir(self, livre):
+        """GET /api/video/decidir?u=&aud=&conv= (and /openrange/video/decidir on Nuvio TV's host) → {"hls": path} when
+        the PC converts this video (tools/conversao.py: AV1, above 1080p, HDR, DTS…, named by the MKV header or by the
+        app with conv=1), else {}. The app asks before setting <video src>: the TV's player takes HLS only from a URL
+        with "m3u8" in it, not through a redirect (2026-12-04: error 4 right after fetching the playlist)."""
+        q = parse_qs(urlsplit(self.path).query)
+        url = q.get("u", [""])[0]
+        partes = urlsplit(url)
+        try:
+            audio = int(q.get("aud", ["-1"])[0])
+        except ValueError:
+            audio = -1
+        res = {}
+        valido = partes.scheme in ("http", "https") and (livre or mkvfiltro.RE_VIDEO.search(partes.path)) and \
+            (not livre or destino_externo(partes.hostname) or os.environ.get("VIDEO_LOCAL") == "1")
+        if valido and conversao.ativa() and conversao.disponivel():
+            caixa = {}
+
+            def trabalho():                           # the header may take seconds from a debrid host
+                try:
+                    caixa["sid"], caixa["motivo"] = self._sessao_de_conversao(url, audio, partes.hostname,
+                                                                              q.get("conv", [""])[0] == "1")
+                except Exception as e:
+                    caixa["erro"] = e
+            t = threading.Thread(target=trabalho, daemon=True)
+            t.start()
+            t.join(5)                                 # Nuvio asks synchronously: never hold the TV's page longer
+            if caixa.get("sid"):
+                res = {"hls": f"{'/openrange/hls' if livre else '/api/hls'}/{caixa['sid']}/index.m3u8" +
+                              (f"?aud={audio}" if audio >= 0 else ""), "motivo": caixa["motivo"]}
+            elif t.is_alive():
+                log(f"{self.client_address[0]} decidir conversão ({partes.hostname}) -> sem resposta em 5 s; vai sem converter")
+            elif caixa.get("erro"):
+                log(f"{self.client_address[0]} decidir conversão ({partes.hostname}) -> falhou ({caixa['erro']}); vai sem converter")
+        corpo = json.dumps(res).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def _sessao_de_conversao(self, url, audio, host, pedido):
+        """(sid, motivo) of the conversion this video needs, (None, "") if the TV plays it as it is."""
+        try:
+            mkvfiltro.preparar(url, -1, log=lambda m: log(f"      {m}"))
+        except mkvfiltro.Erro:
+            return None, ""                           # the origin failed: the normal path reports it
+        info = mkvfiltro.video(url)
+        motivo = conversao.motivo(info, audio) or ("pedido pelo app" if pedido else "")
+        if not motivo:
+            return None, ""
+        sid = conversao.sessao(url, audio, motivo, info)
+        log(f"{self.client_address[0]} vídeo ({host}, aud {audio}) -> conversão pelo PC ({motivo}), sessão {sid[:8]}")
+        return sid, motivo
+
+    def hls(self, caminho):
+        """/api/hls/<sid>/index.m3u8 | s<n>.ts (and /openrange/hls/… on Nuvio TV's host): a conversion's playlist and
+        segments (tools/conversao.py)."""
+        partes = caminho.split("/")
+        if len(partes) != 5 or not re.fullmatch(r"[0-9a-f]{20}", partes[3]):
+            return self.responder(404, b"", origem="hls")
+        if partes[4] == "index.m3u8" or os.environ.get("HLS_LOG") == "1":
+            log(f"{self.client_address[0]} {self.command} {'/'.join(partes[:3])}/{partes[3][:8]}…/{partes[4]}"
+                f" ({self.headers.get('Range') or 'inteiro'}, {self.headers.get('User-Agent', '')[:40]})")
+        try:
+            conversao.responder(self, partes[3], partes[4])
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def tem_web(self):
         """GET /api/tem-web?s=<server URL> → {"web": true|false|null}: does the Jellyfin server serve its own web UI
@@ -639,10 +726,15 @@ class Handler(BaseHTTPRequestHandler):
         that went through /openrange/video, their cues as they are read, and an empty WebVTT for its <track> elements."""
         q = parse_qs(urlsplit(self.path).query)
         url = q.get("u", [""])[0]
+        if caminho == "/openrange/video/decidir":
+            return self.decidir(livre=True)
         if caminho == "/openrange/video/vazia.vtt":
             return self.responder(200, b"WEBVTT\n\n", "text/vtt; charset=utf-8", origem="", cache="max-age=3600")
         if caminho == "/openrange/video/legendas":
-            corpo = json.dumps({"faixas": mkvfiltro.faixas(url), "video": mkvfiltro.video(url)}, ensure_ascii=False).encode()
+            video, conv = mkvfiltro.video(url), conversao.de_url(url)
+            if video and conv:                       # converted: any audio track can be picked (ffmpeg maps it)
+                video = dict(video, audios=[dict(a, trocavel=True) for a in video["audios"]])
+            corpo = json.dumps({"faixas": mkvfiltro.faixas(url), "video": video, "conversao": conv}, ensure_ascii=False).encode()
         elif caminho == "/openrange/video/hash":            # OpenSubtitles hash for Nuvio's subtitle addons (CORS)
             partes = urlsplit(url)
             if partes.scheme not in ("http", "https") or (not destino_externo(partes.hostname)
@@ -967,6 +1059,13 @@ def main():
         pass
     ctx.load_cert_chain(CERT, CHAVE)
     painel.configurar(pc_ip=PC_IP, log=log, catalogo=catalogo_real, dns=None, porta=PORTA_CELULAR)
+    conversao.configurar(PORTA_HTTP, log)
+    import signal
+
+    def sair(*_):                                     # systemd stop / terminate(): no ffmpeg left behind
+        conversao.encerrar_tudo()
+        os._exit(0)
+    signal.signal(signal.SIGTERM, sair)
     for porta, c in ((PORTA_HTTP, None), (PORTA_HTTPS, ctx), (PORTA_CELULAR, None)):
         threading.Thread(target=Servidor(porta, c).serve_forever, daemon=True).start()
     try:     # web mode is optional: a busy port must not take the TV's portal down

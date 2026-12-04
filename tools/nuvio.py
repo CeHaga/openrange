@@ -188,6 +188,12 @@ def css_tv(caminho):
 #    Tizen/webOS, the logo's own URL is used ("direct"; one download and decode, shared), and the data URLs saved
 #    in localStorage are no longer loaded.
 CORRECOES_JS = [
+    # - Stall guard: in a browser Nuvio gives a playing file 9 s of buffering, then reloads it and opens the source
+    #   list (TV 2026-12-04: seeking a 4K source the PC converts pulled the list up: ffmpeg's restart ~4.6 s + the
+    #   TV's own seek). 30 s there, as on Tizen/webOS (16–22 s) but with room for the conversion.
+    ("30 s de carregamento antes de o Nuvio dar a fonte por travada (conversão pelo PC)",
+     re.compile(r'(:[\w$]+\.endsWith\("avplay"\)\?16e3:12e3:)9e3(?=\}\}\})'),
+     r'\g<1>3e4'),
     ("logos de addon pela URL própria (como no Tizen)",
      re.compile(r'if\(\(([\w$]+)\.isWebOS\(\)\|\|([\w$]+)\.isTizen\(\)\)&&!([\w$]+)\(([\w$]+)\)\)return ([\w$]+)\.set\(\4,\{status:"direct"'),
      r'if(!\3(\4))return \5.set(\4,{status:"direct"'),

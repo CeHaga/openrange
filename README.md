@@ -17,7 +17,8 @@ that use the NetRange portal (`ver.netrange.com` / `api-portal-v3.netrange.com`)
 2. The TV opens the portal from the PC. OpenRange relays the real catalog, adds its own apps to it, and serves its
    launcher instead of the store's start page. The TV accepts the self-signed certificate.
 3. Apps run in the TV's own browser runtime (about Chrome 56, 1280x720). Video plays through the TV's native player
-   (`<video src>`: MP4, MKV, HLS with TS segments).
+   (`<video src>`: MP4, MKV, HLS with TS segments). What it can't decode (AV1, 4K, HDR, DTS…) the PC converts on
+   the fly with ffmpeg (NVIDIA GPU when there is one, else the CPU).
 
 What you get:
 - **Launcher**: your apps first, then favorites from the original store. The original store stays one click away.
@@ -26,6 +27,8 @@ What you get:
 - **Nuvio TV** (the official web release, GPL-3.0, installed from its GitHub releases) adapted to this TV: Stremio
   addons, Nuvio account and sync. The PC hides a file's own subtitles and hands them to the app, computes the file hash
   for OpenSubtitles, and switches the audio language of multi-audio MKV files.
+- **Video conversion by the PC** for Nuvio TV and the Jellyfin client: AV1, 4K, HDR or DTS/TrueHD files are turned
+  into H.264 1080p + AAC as they play, with seeking and resume. One switch in the panel ("Apps") turns it off.
 - **Control panel** in the PC's browser at `http://localhost:8090/painel/`: status, first steps, apps and icons,
   store favorites, network/DNS and live logs.
 - Feature and video test pages for the TV's browser.
@@ -36,6 +39,7 @@ The user interface is in Portuguese (Brazil).
 
 - A Linux PC that stays on while you use the TV, on the same network: Python ≥ 3.9, systemd, curl, openssl.
   Tested on Fedora 43 / Bazzite, Debian 12 and Ubuntu 22.04. Nothing is installed from the network.
+- Optional: `ffmpeg` (with `ffprobe`) to convert videos the TV can't play; an NVIDIA GPU makes it lighter.
 - Ports 53, 80, 443 and 8090 free on the PC.
 - A way to point the TV's DNS at the PC: your router's DHCP settings (recommended) or the TV's manual network setup.
 
@@ -119,8 +123,9 @@ or set the TV's network back to automatic.
 - **"Network error" on the TV:** the TV's DNS is the PC and the service is down. Start it, or use the router setup.
 - **Port 53 is busy:** another DNS server (dnsmasq, systemd-resolved stub on the LAN address, a VM network) is bound
   to the PC's IP. `sudo ss -lunp 'sport = :53'` shows which process holds it.
-- **A video does not play:** the TV's player handles H.264/HEVC up to 1080p in MP4/MKV/TS. AV1 and 4K play sound
-  only (Nuvio shows a notice: pick another source). Other formats need a Jellyfin server that can transcode.
+- **A video does not play:** the TV's player handles H.264/HEVC up to 1080p in MP4/MKV/TS. AV1, 4K, HDR and DTS are
+  converted by the PC (needs `ffmpeg`; check "Conversão de vídeo pelo PC" in the panel's Apps tab). A seek in a
+  converted video takes a few seconds. With conversion off, those play sound only.
 
 ## Development
 
@@ -143,6 +148,14 @@ qrcode-generator by Kazuhiko Arase (MIT) and the Noto Sans fonts (SIL OFL 1.1, `
 ## Changelog
 
 Newest first. Dates are when the change reached `main`.
+
+### 2026-12-04
+- **Video conversion by the PC** (Nuvio TV and Jellyfin): AV1, 4K, HDR and DTS/TrueHD files the TV can't play are
+  converted on the fly (NVIDIA GPU when there is one, HDR tone-mapped), with seeking and resume. One switch in the
+  control panel turns it off.
+- **Nuvio TV**: several ←/→ presses in a row become one seek (the picture comes back about 3 s after the last press);
+  slow 4K sources no longer pop up the source list; switching the audio language of a converted video stops the
+  old conversion at once.
 
 ### 2026-12-03
 - **Nuvio TV** app: the official web release runs on the TV (scaled 1080p frame, CSS grid fallbacks, on-screen

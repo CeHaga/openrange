@@ -79,7 +79,18 @@ Evidence: `notes/archive/achados-2026-11.md` (grep by time, e.g. `18:53`).
   that one, labelled "Audio Track" (setting `enabled` does nothing useful). Hiding the other audio tracks in the header
   (TrackType 0x21, as for subtitles) stalls it (readyState 1); swapping TrackNumbers between its track and the wanted
   one (same CodecID) plays the wanted one (2026-12-03, EAC3 en → fr confirmed by ear).
-- Native HLS: **TS segments only** (fMP4 → `MEDIA_ERR_SRC_NOT_SUPPORTED`).
+- Native HLS: **TS segments only** (fMP4 → `MEDIA_ERR_SRC_NOT_SUPPORTED`). A src is taken as HLS only when its URL
+  contains "m3u8": a 302 from another URL to a playlist fails (error 4 right after the playlist fetch; absolute
+  Location and `audio/mpegurl` don't help). VOD playlist (ENDLIST) → duration, seek and a resume seek at
+  `loadedmetadata` all work (2026-12-04: start 2.5–2.9 s, seek to 20:00 ~6 s with a PC transcode restart).
+- HLS segments (2026-12-04, PC conversion): the player fetches ~30 s ahead of playback; a segment request with no
+  response headers after 2.0 s is dropped and retried, 4 tries, then it moves on to the next segment (headers sent at
+  once and the body later is accepted: 2.9 s waits played fine). Setting `currentTime` blocks the page's main thread
+  until the target segment arrives (1–2 s from disk, ~5 s when the PC restarts ffmpeg); pausing first doesn't help;
+  sets made while a seek is still under way return at once, but the player then runs them one after the other
+  (~1.7 s each: 6 Nuvio presses = picture back 10 s later) → apps must gather seeks and set `currentTime` once.
+- PC transcoding (`tools/conversao.py`): AV1/4K/HDR → H.264 1080p + AAC as HLS VOD, 4 s segments made on demand;
+  the apps ask `/api/video/decidir` (Nuvio: `/openrange/video/decidir`) before setting src.
 - Subtitles: external WebVTT via `<track>` loads fine, but the native cue renderer uses the TV font (misplaced
   circumflex) → track in `hidden` mode, cues drawn by `player.js` in `#legenda-tela` with Noto Sans. Image subs → burn in.
 - Embedded MKV/WebM text subtitles: the native player draws the file's default one by itself and exposes no

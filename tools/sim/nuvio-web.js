@@ -69,7 +69,7 @@ function fazerLegendas() {
     fs.writeFileSync(path.join(dir, 'pt.srt'), '1\n00:00:00,000 --> 00:00:20,000\nLinha em português\n');
     execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25:duration=20', '-f', 'lavfi', '-i', 'sine=duration=20',
       '-i', path.join(dir, 'en.srt'), '-i', path.join(dir, 'pt.srt'), '-map', '0', '-map', '1', '-map', '2', '-map', '3',
-      '-c:v', 'libvpx', '-b:v', '300k', '-c:a', 'libopus', '-c:s', 'webvtt', '-disposition:s:0', 'default',
+      '-c:v', 'libvpx-vp9', '-b:v', '300k', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', '-c:s', 'webvtt', '-disposition:s:0', 'default',
       '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=por', path.join(dir, 'legendas.webm')]);
     LEGENDAS = path.join(dir, 'legendas.webm');
   } catch (e) { console.log('  (sem ffmpeg: o vídeo com legendas no arquivo não foi testado)'); }
@@ -243,7 +243,12 @@ function addon() {
         // the file's own subtitles come back as text tracks: listed in Nuvio's Subtitles panel, cues read by the PC
         const faixas = await ateQue(async () => { const x = await pg(`JSON.stringify([].map.call(window.__orVideo().textTracks, function(t){return t.language}))`);
                                                    return /pt/.test(x) && x; }, 15000);
-        await c.tecla(40, 'ArrowDown'); await espera(800);
+        // ↓ shows Nuvio's controls, or hides them when they are still up from the start: until they are visible
+        // (→ with them hidden is a seek, not a move to the next button)
+        for (let i = 0; i < 3; i++) {
+          await c.tecla(40, 'ArrowDown'); await espera(800);
+          if (await pg('!!(window.__orPlayer && window.__orPlayer.controlsVisible)')) break;
+        }
         for (let i = 0; i < 6 && !/subtitleDialog/.test(await pg(`(document.querySelector('.player-control-btn.focused')||{}).getAttribute ? document.querySelector('.player-control-btn.focused').getAttribute('data-action') : ''`)); i++) {
           await c.tecla(39, 'ArrowRight'); await espera(300);
         }
@@ -256,6 +261,26 @@ function addon() {
         const fala = await ateQue(async () => pg(`(function(){var ts=window.__orVideo().textTracks; for(var i=0;i<ts.length;i++) if(/^pt/.test(ts[i].language) && ts[i].cues && ts[i].cues.length) return ts[i].cues[0].text; return ''})()`), 12000);
         ok(faixas && /Portugu/.test(itens) && fala === 'Linha em português',
            'legendas do arquivo no painel do Nuvio, lidas pelo PC (' + faixas + ' · ' + JSON.stringify(fala) + ' · ' + itens.slice(0, 120) + ')');
+        // ←/→ with the controls hidden: Nuvio seeks on every press; the TV runs them one by one (TV 2026-12-04: 6 presses
+        // = picture back 10 s later) → our layer makes only the last one, 700 ms after it, and shows the target at once
+        const junta = await pg(`new Promise(function (ok) {
+          var v = window.__orVideo(), n = 0, t = v.currentTime;
+          v.addEventListener('seeking', function () { n++; });
+          window.__orUltimaSeta = performance.now();                // as if → had just been pressed
+          v.currentTime = t + 2; v.currentTime = t + 4; v.currentTime = t + 6;
+          var mostra = v.currentTime - t;
+          setTimeout(function () { ok({ n: n, mostra: Math.round(mostra), depois: Math.round(v.currentTime - t) }); }, 1500);
+        })`);
+        ok(junta && junta.n === 1 && junta.mostra === 6 && junta.depois >= 6,
+           '3 seeks seguidos do Nuvio viram 1 na TV, e a posição nova aparece na hora (' + JSON.stringify(junta) + ')');
+        const direto = await pg(`new Promise(function (ok) {      // not after an arrow key (resume, progress bar): at once
+          var v = window.__orVideo(), n = 0, t = v.currentTime;
+          window.__orUltimaSeta = 0;
+          v.addEventListener('seeking', function () { n++; });
+          v.currentTime = t - 3;
+          setTimeout(function () { ok({ n: n, retido: !!v.__orSeek }); }, 200);
+        })`);
+        ok(direto && direto.n === 1 && !direto.retido, 'seek sem seta (retomar, barra de progresso): feito na hora (' + JSON.stringify(direto) + ')');
         await pg(`(window.__orVideo().currentTime = 0.5, 1)`);
         const desenho = await ateQue(async () => pg(`(function(){var c=document.getElementById('or-legendas'); var ts=window.__orVideo().textTracks, m=''; for(var i=0;i<ts.length;i++) if(/^pt/.test(ts[i].language)) m=ts[i].mode;
           return c && c.textContent ? c.textContent + ' | ' + m + ' | ' + getComputedStyle(c).fontFamily : ''})()`), 8000);

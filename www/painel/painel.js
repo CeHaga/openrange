@@ -88,6 +88,7 @@
         linha('Modo', e.modo === 'servico' ? 'instalado (sobe no boot)' : 'manual (tools/openrange.sh)', e.modo === 'servico' ? 'ok' : 'aviso'),
         linha('No ar', ha(e.inicio).replace('há ', '')),
         linha('DNS', e.dns_embutido ? 'embutido, porta ' + e.portas.dns : 'desligado', e.dns_embutido ? 'ok' : 'aviso'),
+        linha('Conversão', textoConversao(e.conversao), e.conversao && e.conversao.ativa && e.conversao.disponivel ? 'ok' : 'aviso'),
         el('div', { className: 'acoes' }, el('button', { textContent: 'Reiniciar serviço', disabled: e.modo !== 'servico', onclick: reiniciar })),
       ]),
       cartao('TV ' + e.tv_ip, [
@@ -210,8 +211,17 @@
     });
     return ordem.map((s) => ({ nome: s, apps: g[s] }));
   }
+  function textoConversao(c) {
+    if (!c) return 'indisponível';
+    if (!c.disponivel) return 'sem ffmpeg/ffprobe neste PC: instale para converter';
+    if (!c.ativa) return 'desligada (a TV recebe os arquivos como são)';
+    return 'ligada · ' + (c.codificador === 'nvenc' ? 'placa NVIDIA (NVENC)' : c.codificador === 'x264' ? 'processador (x264)' : '?') +
+      (c.convertendo ? ' · convertendo ' + c.convertendo + ' agora' : '');
+  }
   async function carregarApps() {
-    const [d, r] = await Promise.all([api('GET', 'apps'), api('GET', 'repos')]);
+    const [d, r] = await Promise.all([api('GET', 'apps'), api('GET', 'repos'),
+                                      api('GET', 'config').then((x) => { configAtual = x; $('#conversao-ativa').checked = x.conversao.ativa !== false; }),
+                                      api('GET', 'estado').then((e) => { $('#conversao-info').textContent = textoConversao(e.conversao); })]);
     apps = d.apps; secaoPadrao = d.secao_padrao;
     desenharApps();
     desenharRepos(r.repos);
@@ -474,6 +484,8 @@
   $('#ed-arquivo').addEventListener('change', lerArquivo);
   let timerBusca = null;
   $('#busca-loja').addEventListener('input', () => { clearTimeout(timerBusca); timerBusca = setTimeout(() => carregarLoja().catch(falhou), 250); });
+  $('#conversao-ativa').addEventListener('change', () => api('POST', 'config', { conversao: { ativa: $('#conversao-ativa').checked } })
+    .then(() => recado($('#conversao-ativa').checked ? 'Conversão ligada' : 'Conversão desligada: a TV recebe os arquivos como são', 'ok'), falhou));
   $('#substituir-loja').addEventListener('change', () => api('POST', 'config', { launcher: { substituir_loja: $('#substituir-loja').checked } })
     .then(() => recado('Salvo', 'ok'), falhou));
   $('#log-arquivo').addEventListener('change', () => carregadores.logs().catch(falhou));
