@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280, initial-scale=1">
+<title>OpenRange · Navegador no PC</title>
+<link rel="stylesheet" href="/lib/tv.css">
+<style>
+  html, body { width: 1280px; height: 720px; overflow: hidden; background: #000; }
+  .quadro, #video { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
+  .quadro { display: block; visibility: hidden; }
+  .quadro.frente { visibility: visible; }
+  #video { display: none; background: #000; }
+  body.video #video { display: block; }
+  body.video .quadro.frente { visibility: hidden; }
+  /* the site's player controls (red in video mode): fast frames over the video, whose sound goes on */
+  body.video.controles .quadro.frente { visibility: visible; z-index: 2; }
+  #osd-pular { display: none; margin-left: 18px; padding: 3px 10px 3px 14px; border-radius: 6px; background: #f47521; color: #000; font-size: 20px; }
+  #osd-pular .ic { width: 20px; height: 20px; margin-left: 8px; vertical-align: -3px; }
+  .ic { display: inline-block; width: 24px; height: 24px; vertical-align: middle; }
+  #osd-pular.visivel { display: inline-block; }
+  #capa { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; background: #0e1116; z-index: 5;
+          display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column;
+          -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; }
+  #capa.fora { display: none; }
+  #capa h1 { font-size: 40px; font-weight: 600; margin: 0 0 18px; }
+  #capa p { font-size: 22px; color: #9aa4b1; margin: 0; max-width: 900px; text-align: center; }
+  #capa p.erro { color: #ff938a; }
+  /* the TV's own progress bar in video mode: drawn at once, the picture follows ~1-2 s later */
+  #osd { position: absolute; left: 0; right: 0; bottom: 0; padding: 60px 64px 36px; z-index: 6;
+         background: -webkit-linear-gradient(top, rgba(0,0,0,0), rgba(0,0,0,.85)); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.85));
+         opacity: 0; -webkit-transition: opacity .2s; transition: opacity .2s; }
+  #osd.visivel { opacity: 1; }
+  #osd-titulo { display: inline-block; max-width: 800px; vertical-align: middle; font-size: 26px; font-weight: 600; margin-bottom: 14px;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #osd-linha { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+  #osd-estado { width: 40px; height: 30px; }
+  #osd-estado .ic { width: 30px; height: 30px; }
+  #osd-barra { -webkit-flex: 1; flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.25); position: relative; margin: 0 22px; }
+  #osd-feito { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: #f47521; }
+  #osd-alvo { position: absolute; top: -8px; width: 4px; height: 24px; margin-left: -2px; background: #fff; display: none; }
+  #osd-tempo { font-size: 22px; min-width: 190px; text-align: right; }
+  #osd-barra.foco { height: 12px; box-shadow: 0 0 0 3px #fff; }
+  /* the TV's own player panel (↑/↓): buttons under the bar, a list of the site's choices above it on the right */
+  #osd-botoes { display: none; margin-top: 22px; white-space: nowrap; overflow: hidden; }
+  .pb { display: inline-block; margin-right: 8px; padding: 8px 15px 8px 12px; border-radius: 22px; background: rgba(255,255,255,.14);
+        font-size: 18px; line-height: 26px; vertical-align: middle; white-space: nowrap; }
+  .pb.so-icone { padding: 8px 12px; }
+  .pb span { display: inline-block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; margin-left: 8px; }
+  .pb.foco { background: #f47521; color: #000; }
+  #osd-lista { position: absolute; right: 64px; bottom: 150px; width: 400px; z-index: 7; display: none; border-radius: 10px;
+               background: rgba(22,25,30,.96); padding: 10px 0; }
+  #osd-lista .tit { font-size: 20px; font-weight: 600; padding: 6px 22px 10px; color: #9aa4b1; }
+  #osd-lista .it { font-size: 21px; padding: 9px 22px; white-space: nowrap; overflow: hidden; position: relative; }
+  #osd-lista .it span { display: inline-block; max-width: 300px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+  #osd-lista .it .caixa { margin-right: 10px; }
+  #osd-lista .it .marca { position: absolute; right: 18px; top: 50%; margin-top: -12px; color: #f47521; }
+  #osd-lista .it.foco { background: #f47521; color: #000; }
+  #osd-lista .it.foco .marca { color: #000; }
+  #osd-lista .it.foco .caixa rect { stroke: #000; }
+  #osd-lista .it.foco .caixa path { stroke: #f47521; }
+  #osd-lista .mais { font-size: 16px; color: #9aa4b1; padding: 6px 22px 0; text-align: center; }
+  #osd-lista .mais .ic { width: 20px; height: 20px; }
+  #osd-lista .mais .apagado { opacity: .25; }
+  #osd-lista .mais span { margin: 0 10px; vertical-align: middle; }
+  /* on-screen keyboard (the page's text fields: search, login) */
+  #teclado { position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; background: rgba(14,17,22,.97);
+             padding: 18px 64px 26px; border-top: 1px solid #2d333b; display: none; }
+  #teclado.visivel { display: block; }
+  #teclado-texto { font-size: 30px; height: 50px; padding: 6px 16px; background: #1c2128; border-radius: 8px; margin-bottom: 14px;
+                   white-space: nowrap; overflow: hidden; }
+  #teclado-texto:after { content: '|'; color: #f47521; }
+  .linha-t { display: -webkit-flex; display: flex; margin-bottom: 8px; }
+  .t { -webkit-flex: 1; flex: 1; margin: 0 4px; height: 52px; line-height: 52px; text-align: center; font-size: 24px;
+       background: #2d333b; border-radius: 8px; }
+  .t.larga { -webkit-flex: 2.5; flex: 2.5; font-size: 20px; }
+  .t.foco { background: #f47521; color: #000; -webkit-transform: none; transform: none; box-shadow: none; }
+  #dica { position: absolute; right: 18px; top: 14px; z-index: 6; font-size: 16px; color: #fff; background: rgba(0,0,0,.6);
+          padding: 6px 12px; border-radius: 6px; display: none; }
+</style>
+</head>
+<body>
+<img id="quadro" class="quadro frente" alt=""><img id="quadro2" class="quadro" alt="">
+<video id="video" preload="auto"></video>
+<div id="capa"><h1 id="capa-titulo">Navegador no PC</h1><p id="capa-msg">Abrindo…</p></div>
+<div id="osd"><div id="osd-titulo"></div><span id="osd-pular"></span><div id="osd-linha"><span id="osd-estado">▶</span>
+  <div id="osd-barra"><div id="osd-feito"></div><div id="osd-alvo"></div></div><span id="osd-tempo"></span></div>
+  <div id="osd-botoes"></div></div>
+<div id="osd-lista"></div>
+<div id="teclado"><div id="teclado-texto"></div><div id="teclas"></div></div>
+<div id="dica"></div>
+<script src="/lib/tv.js"></script>
+<script src="nav.js"></script>
+</body>
+</html>

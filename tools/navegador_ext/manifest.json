@@ -1,0 +1,12 @@
+{
+ "manifest_version": 2,
+ "name": "OpenRange TV",
+ "description": "D-pad navigation and video state for the OpenRange TV browser (tools/navegador.py).",
+ "version": "1.0.0",
+ "browser_specific_settings": {"gecko": {"id": "{4f8c2a1e-6b3d-4e0a-9c57-0e2d7a1b3c90}"}},
+ "permissions": ["<all_urls>", "tabs", "webNavigation"],
+ "content_security_policy": "script-src 'self' 'unsafe-eval'; object-src 'self'",
+ "background": {"scripts": ["config.js", "fundo.js"]},
+ "content_scripts": [{"matches": ["<all_urls>"], "js": ["config.js", "sites.js", "pagina.js"],
+                      "run_at": "document_start", "all_frames": true}]
+}

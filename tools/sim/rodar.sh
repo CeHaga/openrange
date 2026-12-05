@@ -8,6 +8,8 @@
 #                                  web-mode proxy against a fake server (tools/sim/jfweb.py) and /api/video
 #                                  hiding a MKV's own subtitles (tools/sim/mkvfiltro.py, ffmpeg)
 #                                  PC conversion of AV1/4K/HDR into HLS (tools/sim/conversao.py, ffmpeg)
+#                                  PC browser for DRM sites: TV page (navegador-tv.js) and the real invisible Firefox
+#                                  on a local test site (navegador.py; Xvfb or cage+Xwayland, Firefox ESR)
 #   tools/sim/rodar.sh [-v] tudo   also the tests against the local TEST Jellyfin (tools/sim/jellyfin-teste.sh,
 #                                  started here if it is down and stopped again at the end; token from tools/jf-perfil.py);
 #                                  login/pairing tests need JF_USUARIO/JF_SENHA (env, or ~/.cache/openrange/sim.env);
@@ -52,6 +54,9 @@ r "painel de controle (API + página)" "ERRO|^## |ok$" timeout 240 python3 "$AQU
 r "modo web: proxy (servidor falso)" "ERRO|^ok$" timeout 60 python3 "$AQUI/jfweb.py"
 r "vídeo MKV sem as legendas do arquivo (/api/video)" "ERRO|mkv ok|pulado" timeout 120 python3 "$AQUI/mkvfiltro.py"
 r "conversão pelo PC do que a TV não toca (HLS)" "ERRO|conversão ok|pulado" timeout 300 python3 "$AQUI/conversao.py"
+r "controle remoto das páginas da TV (tvctl, alvos)" "ERRO|controle ok" timeout 60 python3 "$AQUI/controle.py"
+r "navegador no PC: página da TV (quadros, teclas, modo vídeo)" "ERRO|ok$" timeout 60 node "$AQUI/navegador-tv.js"
+r "navegador no PC: Firefox invisível, D-pad, captura ao vivo" "ERRO|navegador ok|pulado" timeout 400 python3 "$AQUI/navegador.py"
 
 if (( TUDO )); then
   if ! "$AQUI/jellyfin-teste.sh" ativo; then

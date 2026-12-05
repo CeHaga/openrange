@@ -239,6 +239,24 @@ def _conversao():
         return None
 
 
+def _navegador():
+    try:
+        import navegador                                # same process as the portal: its live state
+        return navegador.NAV.resumo()
+    except Exception:
+        return None
+
+
+def mostrar_navegador():
+    """The TV browser's profile in a window on this PC's desktop, to log in to the sites (tools/navegador.py)."""
+    import navegador
+    try:
+        navegador.NAV.mostrar_no_pc()
+    except Exception as e:
+        return 500, {"erro": str(e)}
+    return 200, {"ok": True}
+
+
 def estado():
     cfg = config.carregar(regerar_antigos=False)
     rede = cfg["rede"]
@@ -252,6 +270,7 @@ def estado():
         "auto": cfg["_auto"], "portas": cfg["portas"], "redirects": cfg["redirects"], "problemas": cfg["_problemas"],
         "dns_embutido": dns is not None,
         "conversao": _conversao(),
+        "navegador": _navegador(),
         "tv": {"ping": _ping_tv(rede["tv_ip"]), "http": TV["http"] or None, "http_caminho": TV["http_caminho"],
                "inicio": TV["inicio"] or None, "dns": ultimo_dns[0] if ultimo_dns else None,
                "dns_nome": ultimo_dns[1] if ultimo_dns else "", "ua": TV["ua"]},
@@ -558,6 +577,8 @@ def tratar(metodo, caminho, query, corpo):
             return (200, ler_config()) if metodo == "GET" else salvar_config(dados)
         if metodo == "POST" and caminho == "reiniciar":
             return reiniciar()
+        if metodo == "POST" and caminho == "navegador/mostrar":
+            return mostrar_navegador()
         if caminho == "apps":
             return (200, listar_apps()) if metodo == "GET" else salvar_apps(dados.get("apps"))
         m = re.fullmatch(r"apps/(\d+)/icone", caminho)

@@ -57,7 +57,11 @@ async function chegarNaHome() {
     if (/profile-card|experience-mode|Continue without/.test(foco)) { await c.tecla(13, 'Enter'); await espera(3000); continue; }
     await espera(1000);
   }
-  return estavel >= 2 ? foco : '';
+  if (estavel >= 2) return foco;
+  // what is on screen instead (a dialog, a login error): reported by the caller's failed check
+  return '!' + foco + ' · ' + String(await pg(`(function(){var b=document.querySelector('.nuvio-dialog-button.focused');
+    for (var e=b; e && e!==document.body; e=e.parentNode) if (/dialog|modal/i.test(String(e.className)) && !/button/.test(String(e.className))) b=e;
+    return (b||document.body).innerText||''})()`)).replace(/\s+/g, ' ').slice(0, 300);
 }
 
 // a WebM (Matroska) with two text subtitles of its own, like the MKVs addons hand out: the PC must hide them
@@ -143,7 +147,8 @@ function addon() {
     ok(/^1920x1080 scale\(0\.66/.test(quadro), 'Nuvio num quadro 1920x1080 reduzido à tela 1280x720 (' + quadro + ')');
     ok(tela && !/could not start/i.test(tela), 'Nuvio abre (' + String(tela).replace(/\s+/g, ' ').slice(0, 80) + ')');
     let foco = await chegarNaHome();
-    ok(/home-content-card|home-poster-card/.test(foco), 'home com pôsteres (' + foco + ')');
+    ok(/^[^!]*(home-content-card|home-poster-card)/.test(foco), 'home com pôsteres (' + foco + ')');
+    ok(await pg('!document.querySelector(".app-update-dialog")'), 'sem o aviso "App Update" do Nuvio (o painel do OpenRange atualiza)');
     if (process.env.PERFIL) { await espera(8000); console.log(await pg(PERFIL)); }
     // remote control from this PC (tools/tvctl.py → portal → the page's long poll): JS and key presses run in the page
     const ctl = (...a) => { try { return JSON.parse(execFileSync('python3', [path.join(RAIZ, 'tools/tvctl.py'), ...a],

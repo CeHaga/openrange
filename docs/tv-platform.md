@@ -89,6 +89,13 @@ Evidence: `notes/archive/achados-2026-11.md` (grep by time, e.g. `18:53`).
   until the target segment arrives (1–2 s from disk, ~5 s when the PC restarts ffmpeg); pausing first doesn't help;
   sets made while a seek is still under way return at once, but the player then runs them one after the other
   (~1.7 s each: 6 Nuvio presses = picture back 10 s later) → apps must gather seeks and set `currentTime` once.
+- Live HLS (PC browser capture, 2026-12-04): a fresh start plays ~4.5 s behind the newest segment (0.5 s segments or
+  a 1–2 segment window: no better); every stall adds to it for good (seen 8–9 s). Setting `currentTime` inside the
+  live stream wedged the player (readyState 1, never recovered); setting the same src again restarted it in ~2 s but
+  once sat at readyState 2 for over a minute → no automatic catch-up. Pausing the `<video>` and playing it again
+  minutes later works, and `#EXT-X-DISCONTINUITY` (a cut stretch) plays straight through (19–20 s, no stall).
+  A fake long VOD playlist of segments still being made (the "vod" style) froze the page for good, keys dead,
+  twice → TV unplugged; never use it on the TV. The page can't read the video's pixels (canvas gets black).
 - PC transcoding (`tools/conversao.py`): AV1/4K/HDR → H.264 1080p + AAC as HLS VOD, 4 s segments made on demand;
   the apps ask `/api/video/decidir` (Nuvio: `/openrange/video/decidir`) before setting src.
 - Subtitles: external WebVTT via `<track>` loads fine, but the native cue renderer uses the TV font (misplaced

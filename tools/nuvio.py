@@ -188,6 +188,12 @@ def css_tv(caminho):
 #    Tizen/webOS, the logo's own URL is used ("direct"; one download and decode, shared), and the data URLs saved
 #    in localStorage are no longer loaded.
 CORRECOES_JS = [
+    # - Update prompt: Nuvio checks its GitHub releases and pops "App Update — Use Nuvio TV Installer" over the home
+    #   (2026-12-04, v1.5.5), a tool OpenRange users don't have: here the control panel updates Nuvio.
+    ("sem o aviso de atualização do próprio Nuvio (o painel do OpenRange atualiza)",
+     re.compile(r'(async function [\w$]+\(\{currentVersion:[\w$]+,fetchImpl:[\w$]+=globalThis\.fetch,timeoutMs:[\w$]+=[\w$]+\}=\{\}\)\{)'
+                r'(?=if\(typeof [\w$]+!="function"\)throw new Error\("Fetch is unavailable"\);return [\w$]+\(async [\w$]+=>\{let [\w$]+=await [\w$]+\([\w$]+,)'),
+     r'\1return null;'),
     # - Stall guard: in a browser Nuvio gives a playing file 9 s of buffering, then reloads it and opens the source
     #   list (TV 2026-12-04: seeking a 4K source the PC converts pulled the list up: ffmpeg's restart ~4.6 s + the
     #   TV's own seek). 30 s there, as on Tizen/webOS (16–22 s) but with room for the conversion.

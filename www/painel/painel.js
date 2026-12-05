@@ -218,10 +218,19 @@
     return 'ligada · ' + (c.codificador === 'nvenc' ? 'placa NVIDIA (NVENC)' : c.codificador === 'x264' ? 'processador (x264)' : '?') +
       (c.convertendo ? ' · convertendo ' + c.convertendo + ' agora' : '');
   }
+  function textoNavegador(n) {
+    if (!n) return 'indisponível';
+    if (n.falta && n.falta.length) return 'falta neste PC: ' + n.falta.join(', ');
+    const fases = { parado: 'parado (abre quando a TV pede)', baixando: 'baixando o Firefox ESR…', abrindo: 'abrindo…',
+                    pronto: 'aberto' + (n.modo === 'video' ? ' · TV assistindo' : n.site ? ' · ' + n.site : ''), erro: 'erro: ' + n.erro };
+    return (fases[n.fase] || n.fase) + (n.firefox ? '' : ' · o Firefox é baixado na primeira vez (~80 MB)') +
+      (n.fase === 'pronto' && !n.som ? ' · sem som próprio (pactl)' : '');
+  }
   async function carregarApps() {
     const [d, r] = await Promise.all([api('GET', 'apps'), api('GET', 'repos'),
                                       api('GET', 'config').then((x) => { configAtual = x; $('#conversao-ativa').checked = x.conversao.ativa !== false; }),
-                                      api('GET', 'estado').then((e) => { $('#conversao-info').textContent = textoConversao(e.conversao); })]);
+                                      api('GET', 'estado').then((e) => { $('#conversao-info').textContent = textoConversao(e.conversao);
+                                                                         $('#navegador-info').textContent = textoNavegador(e.navegador); })]);
     apps = d.apps; secaoPadrao = d.secao_padrao;
     desenharApps();
     desenharRepos(r.repos);
@@ -484,6 +493,8 @@
   $('#ed-arquivo').addEventListener('change', lerArquivo);
   let timerBusca = null;
   $('#busca-loja').addEventListener('input', () => { clearTimeout(timerBusca); timerBusca = setTimeout(() => carregarLoja().catch(falhou), 250); });
+  $('#navegador-mostrar').addEventListener('click', () => api('POST', 'navegador/mostrar', {})
+    .then(() => recado('Navegador aberto neste PC: entre na sua conta e feche a janela. A TV abre o dela de novo quando você voltar ao app.', 'ok'), falhou));
   $('#conversao-ativa').addEventListener('change', () => api('POST', 'config', { conversao: { ativa: $('#conversao-ativa').checked } })
     .then(() => recado($('#conversao-ativa').checked ? 'Conversão ligada' : 'Conversão desligada: a TV recebe os arquivos como são', 'ok'), falhou));
   $('#substituir-loja').addEventListener('change', () => api('POST', 'config', { launcher: { substituir_loja: $('#substituir-loja').checked } })

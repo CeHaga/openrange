@@ -20,6 +20,15 @@
       "rotulo": "Jellyfin"
     },
     {
+      "id": 990007,
+      "name": "Crunchyroll (pelo PC)",
+      "url": "http://{PC_IP}/navegador/?site=crunchyroll",
+      "description": "Crunchyroll num navegador invisível do PC, mostrado na TV (DRM pelo PC). Login: painel > Apps > Navegador no PC.",
+      "cor": "#f47521",
+      "inicio": true,
+      "rotulo": "Crunchyroll"
+    },
+    {
       "id": 990005,
       "name": "Web Video Caster",
       "url": "https://vewd.webvideocaster.com/",

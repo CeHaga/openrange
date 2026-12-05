@@ -29,6 +29,11 @@ What you get:
   for OpenSubtitles, and switches the audio language of multi-audio MKV files.
 - **Video conversion by the PC** for Nuvio TV and the Jellyfin client: AV1, 4K, HDR or DTS/TrueHD files are turned
   into H.264 1080p + AAC as they play, with seeking and resume. One switch in the panel ("Apps") turns it off.
+- **Sites through the PC** (Crunchyroll first): sites the TV can't play (DRM) run in an invisible Firefox on the PC
+  and are shown on the TV. The remote moves a highlight over the page, the TV's own keyboard types, and video plays
+  as a live stream with the TV's own player controls: pause/resume at once, seeking, audio and subtitle language,
+  speed, quality and next episode (red shows the site's own controls). Nothing opens on the PC's screen or speakers;
+  Firefox closes with the app. Log in once from the control panel ("Abrir no PC para entrar nas contas").
 - **Control panel** in the PC's browser at `http://localhost:8090/painel/`: status, first steps, apps and icons,
   store favorites, network/DNS and live logs.
 - Feature and video test pages for the TV's browser.
@@ -40,6 +45,8 @@ The user interface is in Portuguese (Brazil).
 - A Linux PC that stays on while you use the TV, on the same network: Python ≥ 3.9, systemd, curl, openssl.
   Tested on Fedora 43 / Bazzite, Debian 12 and Ubuntu 22.04. Nothing is installed from the network.
 - Optional: `ffmpeg` (with `ffprobe`) to convert videos the TV can't play; an NVIDIA GPU makes it lighter.
+- Optional, for sites through the PC: `ffmpeg`, `Xvfb` (or `cage` + `Xwayland`) and PipeWire/PulseAudio (`pactl`);
+  Firefox ESR is downloaded from Mozilla on first use.
 - Ports 53, 80, 443 and 8090 free on the PC.
 - A way to point the TV's DNS at the PC: your router's DHCP settings (recommended) or the TV's manual network setup.
 
@@ -150,6 +157,12 @@ qrcode-generator by Kazuhiko Arase (MIT) and the Noto Sans fonts (SIL OFL 1.1, `
 Newest first. Dates are when the change reached `main`.
 
 ### 2026-12-04
+- **Sites through the PC** (Crunchyroll): a Firefox on the PC, invisible, shown on the TV with remote navigation and
+  the TV's own player (audio/subtitles/speed/quality menus, next episode, instant pause/resume). Firefox closes with
+  the app and reopens on the site's home.
+- Every OpenRange page on the TV can be driven from the PC (`tools/tvctl.py`), for debugging.
+- Nuvio TV no longer pops its own "App Update" dialog over the home (the control panel updates Nuvio).
+- The PC's sound menu no longer keeps an "OpenRange-TV" output after the app closes.
 - **Video conversion by the PC** (Nuvio TV and Jellyfin): AV1, 4K, HDR and DTS/TrueHD files the TV can't play are
   converted on the fly (NVIDIA GPU when there is one, HDR tone-mapped), with seeking and resume. One switch in the
   control panel turns it off.

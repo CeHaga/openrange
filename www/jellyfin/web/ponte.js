@@ -17,6 +17,7 @@
  *    their count goes with every message (_n) so the parent can step over them when leaving.
  *  - Other web UIs (compat mode, e.g. AIOStreams): window.NativeInterface/NativePlayer, the Jellyfin Android app's
  *    hooks, so playback (item ids) is handed to the parent too (section 3b).
+ *  - Remote control from the PC (debug, project rule): the portal's /lib/controle.js, addressed as "jfweb".
  * Messages: {openrange: type, dados: {...}} both ways; only from/to the parent window.
  * Plain ES5 (the TV runtime is Chrome 56); no dependencies.
  */
@@ -344,4 +345,18 @@
     }, 50);
   }
   enviar('carregou', { url: location.pathname });
+
+  // --- remote control from the PC (debug; tools/tvctl.py --alvo jfweb) --------------------------------------------
+  // Our portal's /lib/controle.js, taking only commands addressed to "jfweb" (the parent page takes the others). The
+  // portal's origin is the parent page's, seen as the referrer of this frame's first load.
+  try {
+    var portal = sessionStorage.getItem('openrange.portal') || ((document.referrer || '').match(/^https?:\/\/[^\/]+/) || [''])[0];
+    if (portal && portal !== location.origin) {
+      sessionStorage.setItem('openrange.portal', portal);
+      window.OR_CONTROLE = { quem: 'jfweb', so: true, base: portal };
+      var sc = document.createElement('script');
+      sc.src = portal + '/lib/controle.js';
+      (document.head || document.documentElement).appendChild(sc);
+    }
+  } catch (e) {}
 })();

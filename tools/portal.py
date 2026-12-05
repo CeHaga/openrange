@@ -62,6 +62,7 @@ import jfweb  # noqa: E402  (Jellyfin "server web UI" mode: proxy with our bridg
 import repos  # noqa: E402  (apps from GitHub repositories, served on <repo>.apps.openrange.lan)
 import mkvfiltro  # noqa: E402  (MKV with its embedded subtitles switched off, for the TV's player)
 import conversao  # noqa: E402  (what the TV can't play, converted by the PC into HLS, M4.4)
+import navegador  # noqa: E402  (DRM sites in an invisible Firefox on the PC, shown on the TV, M4.1)
 
 RAIZ = Path(__file__).resolve().parent.parent
 WWW = RAIZ / "www"
@@ -482,6 +483,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.decidir(livre=False)
         if caminho.startswith("/api/hls/"):
             return self.hls(caminho)
+        if caminho.startswith("/api/nav/"):
+            return navegador.get(self, caminho, parse_qs(urlsplit(self.path).query))
+        if caminho.startswith("/openrange/controle"):    # our own TV pages (www/lib/controle.js), like Nuvio's
+            return self.controle("GET", caminho, b"")
         return self.estatico(caminho)
 
     def app_de_repo(self, caminho):
@@ -664,7 +669,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def controle(self, metodo, caminho, corpo):
-        """Remote control of the Nuvio page on the TV, for tests on the real device (tools/tvctl.py). The page
+        """Remote control of the page open on the TV (Nuvio, or ours with www/lib/controle.js), for tests on the real
+        device (tools/tvctl.py). The page
         long-polls GET /openrange/controle for a command and POSTs its result to /openrange/controle/resultado.
         Commands are queued only from this PC (loopback): POST /openrange/controle; GET /openrange/controle/resultado?id=
         waits for the answer."""
@@ -674,14 +680,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(status, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8",
                                   origem="controle remoto")
         if metodo == "GET" and caminho == "/openrange/controle":           # the TV, waiting for a command
+            # quem = the page's name (inicio, navegador, jellyfin, jfweb…); so=1: only commands addressed to it
+            # (an iframe inside another of our pages, e.g. Jellyfin's web mode, must not take the top page's)
+            quem, so = q.get("quem", [""])[0][:20], q.get("so", [""])[0] == "1"
+            def meu():
+                for i, c in enumerate(_controle["fila"]):
+                    if c.get("alvo") == quem or (not c.get("alvo") and not so and _controle["topo"] == topo):
+                        return i
+                return None
+            def velha():
+                return _controle["geracao"][quem] != minha or (not so and _controle["topo"] != topo)
             with _controle["cond"]:
-                # a page that reloaded leaves its old wait here, on a dead connection: the newest wait wins
-                _controle["geracao"] += 1
-                minha = _controle["geracao"]
-                _controle["vista"] = time.monotonic()
+                # a page that reloaded or was left leaves its old wait here, on a dead connection: the newest wait
+                # of that name wins, and only the newest top page takes commands sent to no one in particular
+                _controle["geracao"][quem] = minha = _controle["geracao"].get(quem, 0) + 1
+                if not so:
+                    _controle["topo"] += 1
+                topo = _controle["topo"]
+                _controle["vista"][quem] = time.monotonic()
                 _controle["cond"].notify_all()
-                _controle["cond"].wait_for(lambda: _controle["fila"] or _controle["geracao"] != minha, timeout=25)
-                cmd = _controle["fila"].pop(0) if _controle["fila"] and _controle["geracao"] == minha else None
+                _controle["cond"].wait_for(lambda: meu() is not None or velha(), timeout=25)
+                i = None if velha() else meu()
+                cmd = _controle["fila"].pop(i) if i is not None else None
             if not cmd:
                 self.send_response(204)
                 self.send_header("Access-Control-Allow-Origin", "*")
@@ -710,8 +730,11 @@ class Handler(BaseHTTPRequestHandler):
                 cmd["id"] = str(_controle["n"])
                 _controle["fila"].append(cmd)
                 _controle["cond"].notify_all()
-                vista = _controle["vista"]
-            return json_(200, {"id": cmd["id"], "tv_esperando_ha_s": round(time.monotonic() - vista, 1) if vista else None})
+                vistas = _controle["vista"]
+                vista = vistas.get(cmd["alvo"]) if cmd.get("alvo") else max(vistas.values(), default=0)
+                quem = sorted(vistas, key=vistas.get, reverse=True)
+            return json_(200, {"id": cmd["id"], "tv_esperando_ha_s": round(time.monotonic() - vista, 1) if vista else None,
+                               "paginas": [k or "nuvio" for k in quem[:5]]})
         if metodo == "GET" and caminho == "/openrange/controle/resultado":   # this PC: wait for the answer
             ident = q.get("id", [""])[0]
             espera = min(float(q.get("espera", ["60"])[0]), 300)
@@ -809,8 +832,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder_par("POST", caminho, corpo)
         if self.host != HOST_API and caminho.startswith("/painel/api/"):
             return self.responder_painel("POST", caminho, corpo)
-        if caminho.startswith("/openrange/controle") and self.host == f"nuviotv.{repos.DOMINIO}":
+        if caminho.startswith("/openrange/controle") and self.host != HOST_API:   # Nuvio, or ours (www/lib/controle.js)
             return self.controle("POST", caminho, corpo)
+        if self.host != HOST_API and caminho.startswith("/api/nav/"):
+            return navegador.post(self, caminho, corpo)
         if self.host != HOST_API and caminho == "/relatorio":
             RELATORIOS.mkdir(parents=True, exist_ok=True)
             try:
@@ -1007,7 +1032,7 @@ class Handler(BaseHTTPRequestHandler):
             f"{status} {enviados}B www{faixa}")
 
 
-_controle = {"cond": threading.Condition(), "fila": [], "resultados": {}, "n": 0, "vista": 0.0, "geracao": 0}
+_controle = {"cond": threading.Condition(), "fila": [], "resultados": {}, "n": 0, "vista": {}, "geracao": {}, "topo": 0}
 
 
 class Servidor(ThreadingHTTPServer):
@@ -1060,10 +1085,15 @@ def main():
     ctx.load_cert_chain(CERT, CHAVE)
     painel.configurar(pc_ip=PC_IP, log=log, catalogo=catalogo_real, dns=None, porta=PORTA_CELULAR)
     conversao.configurar(PORTA_HTTP, log)
+    navegador.configurar(PORTA_HTTP, log)
     import signal
 
-    def sair(*_):                                     # systemd stop / terminate(): no ffmpeg left behind
+    def sair(*_):                                     # systemd stop / terminate(): no ffmpeg/Firefox left behind
         conversao.encerrar_tudo()
+        try:
+            navegador.NAV.encerrar()
+        except Exception:
+            pass
         os._exit(0)
     signal.signal(signal.SIGTERM, sair)
     for porta, c in ((PORTA_HTTP, None), (PORTA_HTTPS, ctx), (PORTA_CELULAR, None)):

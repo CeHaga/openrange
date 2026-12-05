@@ -205,4 +205,8 @@
     focar: focar, mover: mover, focaveis: focaveis, voltar: voltar,
     get atual() { return atual; }
   };
+  // remote control from the PC, a debug tool (tools/tvctl.py; project rule: on every OpenRange page on the TV)
+  if (!w.__orControle && d.head && !/[?&]or_sem_controle/.test(location.search)) {
+    var sc = d.createElement('script'); sc.src = '/lib/controle.js'; d.head.appendChild(sc);
+  }
 })(window, document);
