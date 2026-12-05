@@ -1,7 +1,7 @@
 # TV platform reference
 
 Verified facts about the TV. Edit in place when something new is confirmed; no history here.
-Evidence: `notes/archive/achados-2026-11.md` (grep by time, e.g. `18:53`).
+Measured on the TV since 2026-11-15.
 
 ## Device and network
 - Philco PTV42G70N5CF-VA, made by Changhong (UPnP), MStar SoC (update host OUI 00:14:B9, module 0x1122),

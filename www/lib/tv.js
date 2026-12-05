@@ -11,7 +11,7 @@
  *   tv.ao('vermelho', function () { ... return true; });   // true = key handled (no default action)
  *   tv.log('texto') / tv.aviso('texto') / tv.json(url, function (erro, dados) { ... })
  *
- * Keys measured in the QJY runtime on 2026-11-15 17:56 (notes/archive/achados-2026-11.md; summary in docs/tv-platform.md). Those marked "?" are the
+ * Keys measured in the QJY runtime on 2026-11-15 (docs/tv-platform.md). Those marked "?" are the
  * HbbTV/OIPF default and not yet confirmed on this remote.
  */
 (function (w, d) {

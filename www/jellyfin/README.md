@@ -1,27 +1,26 @@
-# Cliente Jellyfin do OpenRange
+# OpenRange Jellyfin client
 
-App para a TV Philco (runtime da loja, ~Chrome 56, 1280x720). Servido pelo `tools/portal.py` em `/jellyfin/`.
-TV platform rules: `docs/tv-platform.md`. Status/roadmap: `notes/STATE.md`. Old diary (J1–J6 detail):
-`notes/archive/jellyfin-progresso.md`.
+The TV app (store runtime, ~Chrome 56, 1280x720), served by `tools/portal.py` at `/jellyfin/`.
+TV platform rules: `docs/tv-platform.md`. Status: `notes/STATE.md`; history: `notes/journal.md`.
 
-| Arquivo | Papel |
+| File | Role |
 |---|---|
-| `index.html` | estrutura e CSS |
-| `jf.js` | API, servidores e sessões, perfil do aparelho, URLs de reprodução, trickplay, segmentos |
-| `app.js` | telas (pilha), abas, teclado, servidores, login, ajustes, pareamento, protetor de tela |
-| `player.js` | player (`<video src>` nativo), OSD, menu, legendas, áudio, fila, relatórios |
-| `celular.html` | página aberta no celular pelo QR Code (gerenciar servidores) |
-| `web.js` | modo web: a interface do próprio servidor num iframe (via `tools/jfweb.py`), reprodução no nosso player |
-| `web/ponte.js` | injetado na página do servidor: NativeShell (+ NativeInterface/NativePlayer em interfaces não jellyfin-web), plugin de player, teclas, teclado na tela, histórico |
-| `web/extras.js` | polyfills além do core-js para interfaces modernas convertidas (grid/gap, Intl, DOMRect…); só no modo de conversão |
+| `index.html` | structure and CSS |
+| `jf.js` | API, servers and sessions, device profile, playback URLs, trickplay, segments |
+| `app.js` | screens (stack), tabs, keyboard, servers, login, settings, pairing, screensaver |
+| `player.js` | player (native `<video src>`), OSD, menu, subtitles, audio, queue, reports |
+| `celular.html` | page opened on the phone from the QR code (manage servers) |
+| `web.js` | web mode: the server's own interface in an iframe (through `tools/jfweb.py`), playback in our player |
+| `web/ponte.js` | injected into the server's page: NativeShell (+ NativeInterface/NativePlayer for non-jellyfin-web UIs), player plugin, keys, on-screen keyboard, history |
+| `web/extras.js` | polyfills beyond core-js for converted modern UIs (grid/gap, Intl, DOMRect…); conversion mode only |
 
-## Teclas
-- Geral: setas, OK, Voltar. Verde/amarelo/azul: ordem/filtro/visão nas bibliotecas. Play: tocar tudo.
-- Ajustes: ←/→ muda a opção, OK abre a lista completa.
-- Player: OK pausa (ou pula abertura), ←/→ −10/+30 s, 0–9 = 0–90 %, ↓ menu, amarelo legenda, azul áudio,
-  verde info, vermelho modo compatível.
+## Keys
+- Everywhere: arrows, OK, Back. Green/yellow/blue: sort/filter/view in libraries. Play: play all.
+- Settings: ←/→ change the option, OK opens the full list.
+- Player: OK pauses (or skips the intro), ←/→ −10/+30 s, 0–9 = 0–90 %, ↓ menu, yellow subtitles, blue audio,
+  green info, red compatible mode.
 
-## Testes sem TV
+## Tests without the TV
 `tools/sim/rodar.sh tudo` (credentials from `~/.cache/openrange/sim.env` or `JF_USUARIO=… JF_SENHA=…`)
 
 ## Rules (don't break)

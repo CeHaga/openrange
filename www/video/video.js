@@ -3,7 +3,7 @@
  * Per test: load and play 0–6 s, seek to 14 s (tests Range/seek) and play to 18 s.
  * Measures: time to first frame, seek time and, only in Chromium's pipeline (MSE/hls.js), decoded/dropped
  * frames and sound. This TV's <video src> uses the NATIVE hardware player, which exposes no
- * metrics (notes/archive/achados-2026-11.md 18:27): there the viewer's rating counts, keys 1–5.
+ * metrics (measured 2026-11-15, docs/tv-platform.md): there the viewer's rating counts, keys 1–5.
  */
 (function () {
   'use strict';

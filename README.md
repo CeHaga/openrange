@@ -26,14 +26,15 @@ What you get:
   trickplay and Quick Connect. It talks to your own Jellyfin server; servers can be added from a phone with a QR code.
 - **Nuvio TV** (the official web release, GPL-3.0, installed from its GitHub releases) adapted to this TV: Stremio
   addons, Nuvio account and sync. The PC hides a file's own subtitles and hands them to the app, computes the file hash
-  for OpenSubtitles, and switches the audio language of multi-audio MKV files.
+  for OpenSubtitles, and switches the audio language of multi-audio MKV files. Details: [docs/nuvio.md](docs/nuvio.md).
 - **Video conversion by the PC** for Nuvio TV and the Jellyfin client: AV1, 4K, HDR or DTS/TrueHD files are turned
   into H.264 1080p + AAC as they play, with seeking and resume. One switch in the panel ("Apps") turns it off.
 - **Sites through the PC** (Crunchyroll first): sites the TV can't play (DRM) run in an invisible Firefox on the PC
   and are shown on the TV. The remote moves a highlight over the page, the TV's own keyboard types, and video plays
   as a live stream with the TV's own player controls: pause/resume at once, seeking, audio and subtitle language,
   speed, quality and next episode (red shows the site's own controls). Nothing opens on the PC's screen or speakers;
-  Firefox closes with the app. Log in once from the control panel ("Abrir no PC para entrar nas contas").
+  Firefox closes with the app. Log in once from the control panel ("Abrir no PC para entrar nas contas"). Details:
+  [docs/navegador.md](docs/navegador.md).
 - **Control panel** in the PC's browser at `http://localhost:8090/painel/`: status, first steps, apps and icons,
   store favorites, network/DNS and live logs.
 - Feature and video test pages for the TV's browser.
@@ -74,7 +75,7 @@ Run the same two commands again. `install.sh` compares your installation with th
 differences, then restarts the service. Your settings stay as they are: `config/openrange.json`, your apps and
 icons, the store favorites, certificates and logs. If you had edited a code file, your copy is saved in
 `~/openrange/.openrange/backup/` before it is replaced. There are no releases: `main` is always the current version,
-and the changelog at the end of this page says what changed.
+and [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 ## Point the TV at OpenRange
 
@@ -140,48 +141,25 @@ There is no build step. `www/` holds the TV apps (plain ES5 for the TV's old bro
 DNS and scripts. The simulation gate runs without a TV:
 
 ```sh
-tools/sim/rodar.sh          # Jellyfin client against a fake API, installer, store routing, panel, privacy scan
-tools/sim/rodar.sh tudo     # also against a throwaway local Jellyfin in podman
+tools/sim/rodar.sh          # Jellyfin client (fake API), launcher, installer, store routing, panel, web-mode proxy,
+                            # video conversion, the PC browser (real Firefox on a local test site), privacy scan
+tools/sim/rodar.sh tudo     # also a throwaway local Jellyfin and Chrome 56 in podman (web mode, Nuvio TV)
 tools/sim/rodar.sh limpa    # real install/remove in clean Fedora, Debian and Ubuntu containers
 ```
 
-`docs/tv-platform.md` lists what is known about the TV's browser, player and portal.
+`tools/tvctl.py` drives the page open on the real TV (keys, JavaScript) from the PC, for debugging.
+
+## Documentation
+
+- [CHANGELOG.md](CHANGELOG.md): what changed, newest first.
+- [docs/tv-platform.md](docs/tv-platform.md): what is known about the TV's browser, player, keys and portal.
+- [docs/making-apps.md](docs/making-apps.md): writing your own apps; [docs/apps-repo.md](docs/apps-repo.md): the
+  repository manifest.
+- [docs/nuvio.md](docs/nuvio.md): how Nuvio TV is adapted to this TV.
+- [docs/navegador.md](docs/navegador.md): sites through the PC (keys, how it works, adding a site, limits).
+- [www/jellyfin/README.md](www/jellyfin/README.md): the Jellyfin client's files, keys and rules.
 
 ## License
 
 GPL-3.0-or-later (see `LICENSE`). Bundled third-party files keep their own licenses: hls.js (Apache-2.0),
 qrcode-generator by Kazuhiko Arase (MIT) and the Noto Sans fonts (SIL OFL 1.1, `www/lib/fontes/OFL.txt`).
-
-## Changelog
-
-Newest first. Dates are when the change reached `main`.
-
-### 2026-12-04
-- **Sites through the PC** (Crunchyroll): a Firefox on the PC, invisible, shown on the TV with remote navigation and
-  the TV's own player (audio/subtitles/speed/quality menus, next episode, instant pause/resume). Firefox closes with
-  the app and reopens on the site's home.
-- Every OpenRange page on the TV can be driven from the PC (`tools/tvctl.py`), for debugging.
-- Nuvio TV no longer pops its own "App Update" dialog over the home (the control panel updates Nuvio).
-- The PC's sound menu no longer keeps an "OpenRange-TV" output after the app closes.
-- **Video conversion by the PC** (Nuvio TV and Jellyfin): AV1, 4K, HDR and DTS/TrueHD files the TV can't play are
-  converted on the fly (NVIDIA GPU when there is one, HDR tone-mapped), with seeking and resume. One switch in the
-  control panel turns it off.
-- **Nuvio TV**: several ←/→ presses in a row become one seek (the picture comes back about 3 s after the last press);
-  slow 4K sources no longer pop up the source list; switching the audio language of a converted video stops the
-  old conversion at once.
-
-### 2026-12-03
-- **Nuvio TV** app: the official web release runs on the TV (scaled 1080p frame, CSS grid fallbacks, on-screen
-  keyboard, faster stream lists, focus that no longer gets lost in long source lists, a quick exit from the player).
-  Through the PC: the file's own subtitles (PT-BR included) as selectable tracks, OpenSubtitles results for addon
-  subtitles, audio language switching on multi-audio MKV files, a notice for AV1/4K sources the TV can't show.
-  Subtitle style settings apply. Auto-play and trailers stay off on this TV even when the account syncs them on.
-- **Jellyfin**: the server's own web interface can run on the TV (web mode, with playback in our player); embedded
-  MKV subtitles extracted by the PC; room for the focus zoom; library tiles show their type.
-- **Apps from GitHub repositories** in the launcher, hidden apps and an "all apps" tile; `docs/making-apps.md`.
-
-### 2026-11-16
-- One-command install and update: `install.sh` downloads `main`, installs the service, and on later runs applies only
-  what changed, keeping your settings.
-- First public version: launcher replacing the store, Jellyfin client, phone pairing by QR code, control panel,
-  installer for Fedora/Debian/Ubuntu, router DNS setup with automatic fallback to the original store.

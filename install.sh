@@ -91,6 +91,8 @@ else
   echo "== $novos novo(s), $alterados atualizado(s), $removidos removido(s), $mantidos mantido(s)"
   if (( instalador )); then tools/instalar.sh          # unit/rules may have changed; it restarts the service
   else tools/openrange.sh reiniciar; fi
-  echo; echo "Novidades (Changelog do README):"
-  awk '/^## Changelog/{c=1; next} c && /^### /{n++} c && n==2{exit} c && n>=1' README.md | head -20
+  if [[ -f CHANGELOG.md ]]; then
+    echo; echo "Novidades (CHANGELOG.md):"
+    awk '/^## /{n++} n==2{exit} n==1' CHANGELOG.md | head -20
+  fi
 fi

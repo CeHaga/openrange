@@ -35,26 +35,10 @@ Limits: 50 apps, 60 MB download, 200 MB unpacked, 8000 files. Symbolic links and
 
 ## How apps are served
 
-A `folder` app is served at `http://<owner>-<repo>.apps.openrange.lan/<folder>/` — OpenRange's DNS answers
+A `folder` app is served at `http://<owner>-<repo>.apps.openrange.lan/<folder>/`. OpenRange's DNS answers
 `*.apps.openrange.lan` with the PC. Every repository gets its own origin, so its pages can't read the storage of
-OpenRange's own apps (e.g. the Jellyfin client's tokens) or of another repository.
+OpenRange's own apps (for example, the Jellyfin client's tokens) or of another repository. On that host, `/lib/` is
+OpenRange's TV library.
 
-On that host `/lib/` is OpenRange's TV library, usable by your app:
-
-```html
-<link rel="stylesheet" href="/lib/tv.css">
-<script src="/lib/tv.js"></script>
-<script>
-  tv.iniciar({ app: 'clock' });        // arrow-key focus over .focavel elements, remote keys, logs to the PC
-  tv.ao('vermelho', function () { location.reload(); return true; });
-</script>
-```
-
-## Writing apps for the TV
-
-The TV runs apps in an engine like **Chrome 56** at 1280×720 (see `docs/tv-platform.md`):
-- JavaScript up to about ES2017: no `?.`, `??`, object spread, class fields, ES modules. Transpile if you use them.
-- CSS: flexbox and custom properties work; **no grid, no `gap`**, no `aspect-ratio`, no `:is()/:where()`.
-- Video only through `<video src>` (MP4/MKV/WebM files, HLS with TS segments); no MSE players.
-- Remote keys: arrows 37–40, OK 13, Back 8, red/green/yellow/blue 403–406, media keys 412–417.
-- Use a bundled font for text with accents (the TV's fallback font misplaces them); `/lib/fontes/` has Noto Sans.
+What the TV's browser can do, the remote's keys, the `/lib/` library and how to test are covered in
+[making-apps.md](making-apps.md).
