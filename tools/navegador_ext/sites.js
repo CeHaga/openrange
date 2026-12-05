@@ -3,7 +3,8 @@
    inicial(candidates) → element, mover(current, dir) → element, ok(el) → handled?, voltar() → handled?,
    paginaInicial() → bool, modo() → 'video'|'nav'|'', tituloVideo() → string, raizDoPlayer(video) → element,
    teclaVideo(key) → handled?, enviarTexto(input) → handled?, cuidar(mode) (every 0.5 s), estilo (CSS), aviso() → string,
-   seek(video, t) → handled? (through the site's player), semUi (CSS selector hidden while the TV shows the video: the
+   seek(video, t) → handled? (through the site's player), tempo(video) → {t, dur} or null (the episode's time when the
+   <video>'s own is wrong), semUi (CSS selector hidden while the TV shows the video: the
    site's own controls never cover the live capture), player({acao: 'opcoes'|'escolher'|'proximo', menu, item}) →
    Promise of {menus: [{id, nome, itens: [{nome, marcado}]}], proximo} (the TV's own player panel). */
 'use strict';
@@ -63,20 +64,70 @@ OR_SITES.lista.crunchyroll = {
     for (var i = 0; i < cs.length; i++) if (/idioma|legenda/i.test(cs[i].getAttribute('aria-label') || '')) return cs[i];
     return null;
   },
-  // "Pular abertura" / "Pular créditos": OK on the TV takes it while it is on screen
+  // the episode's time and length from the player's own timeline. After a pre-roll ad (2026-12-05, Shangri-La Frontier
+  // E50: 23:45 episode) the <video> got a fresh MSE source whose duration was only what was buffered (278 s) and grew
+  // later; the timeline's max is the episode's real length. currentTime is kept when it agrees with the timeline (it
+  // is finer); when it doesn't, the <video> isn't playing the episode's time (an ad in it): the timeline's value.
+  tempo: function (v) {
+    var s = document.querySelector('input.timeline-slider, input[aria-label="Linha do tempo"]');
+    var max = s ? parseFloat(s.max) : NaN, val = s ? parseFloat(s.value) : NaN;
+    if (!(max > 30) || !isFinite(val)) return null;
+    return { t: Math.abs(v.currentTime - val) < 3 ? v.currentTime : val, dur: max };
+  },
+  duracao: function (v) { var td = OR_SITES.lista.crunchyroll.tempo(v); return td ? td.dur : v.duration; },
+  // "Pular abertura" / "Pular créditos": the site shows its button for a few seconds only (then aria-hidden: a click
+  // does nothing, 2026-12-05), but the segment lasts longer. Crunchyroll publishes each episode's segments
+  // (skip-events: intro, recap, credits, preview, with start/end in seconds): the TV offers "Pular" during the whole
+  // segment, and OK clicks the site's button while it is live, else seeks to the segment's end.
   botaoPular: function () {
     var raiz = document.getElementById('player-container');
     if (!raiz) return null;
     var bs = raiz.querySelectorAll('button, [role=button]');
     for (var i = 0; i < bs.length; i++) {
       var txt = (bs[i].getAttribute('aria-label') || bs[i].textContent || '').trim(), r = bs[i].getBoundingClientRect();
-      // shown for ~5 s when the intro starts (and with the controls); then aria-hidden, and a click does nothing
       if (/^(pular|skip)/i.test(txt) && r.width > 10 && bs[i].getAttribute('aria-hidden') !== 'true') return bs[i];
     }
     return null;
   },
-  textoPular: function () { var b = OR_SITES.lista.crunchyroll.botaoPular(); return b ? (b.getAttribute('aria-label') || b.textContent).trim() : ''; },
-  pular: function () { var b = OR_SITES.lista.crunchyroll.botaoPular(); if (b) b.click(); return !!b; },
+  ROTULOS: { intro: 'Pular abertura', recap: 'Pular recapitulação', credits: 'Pular créditos', preview: 'Pular prévia' },
+  trechos: { id: '', lista: [] },
+  // the segments of the episode on screen (fetched once per episode; none when the site has none)
+  lerTrechos: function () {
+    var cr = OR_SITES.lista.crunchyroll, m = /\/watch\/([A-Z0-9]+)/.exec(location.pathname), id = m ? m[1] : '';
+    if (id === cr.trechos.id) return cr.trechos.lista;
+    cr.trechos = { id: id, lista: [] };
+    if (!id) return [];
+    fetch('https://static.crunchyroll.com/skip-events/production/' + id + '.json').then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) {
+        if (cr.trechos.id !== id) return;
+        cr.trechos.lista = Object.keys(cr.ROTULOS).filter(function (k) {
+          return d[k] && isFinite(d[k].start) && isFinite(d[k].end) && d[k].end - d[k].start >= 5;
+        }).map(function (k) { return { tipo: k, inicio: +d[k].start, fim: +d[k].end }; });
+      }).catch(function () {});
+    return [];
+  },
+  trechoAtual: function () {
+    var v = document.querySelector('#player-container video') || document.querySelector('video'), lista = OR_SITES.lista.crunchyroll.lerTrechos();
+    if (!v || !isFinite(v.currentTime)) return null;
+    for (var i = 0; i < lista.length; i++) {
+      // the end of an episode's credits is the end of the video: skipping there is "next episode", as the site does
+      if (v.currentTime >= lista[i].inicio && v.currentTime < Math.min(lista[i].fim, OR_SITES.lista.crunchyroll.duracao(v) || 1e9) - 2) return lista[i];
+    }
+    return null;
+  },
+  textoPular: function () {
+    var cr = OR_SITES.lista.crunchyroll, b = cr.botaoPular(), t = cr.trechoAtual();
+    if (b) return (b.getAttribute('aria-label') || b.textContent).trim();
+    return t ? cr.ROTULOS[t.tipo] : '';
+  },
+  pular: function () {
+    var cr = OR_SITES.lista.crunchyroll, b = cr.botaoPular(), t = cr.trechoAtual();
+    if (b) { b.click(); return true; }
+    if (!t) return false;
+    var v = document.querySelector('#player-container video') || document.querySelector('video');
+    if (!cr.seek(v, Math.min(t.fim, (cr.duracao(v) || t.fim) - 0.5))) v.currentTime = t.fim;
+    return true;
+  },
   paginaInicial: function () { return /^\/([a-z]{2}(-[a-z]{2})?\/?)?(discover\/?)?$/.test(location.pathname); },
   // the whole controls layer (bar, buttons, menus, "skip" pill, rating notice): the TV draws its own. Subtitles are
   // in the video picture itself (no text in the DOM, 2026-12-04), so they stay.

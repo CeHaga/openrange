@@ -27,6 +27,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -244,33 +245,28 @@ def js_tv(caminho, log=print):
     return _js_cache[chave]
 
 
-def instalar(log=print):
-    versao, url, sha = ultimo_release()
-    dados = baixar(url, sha)
-    manifesto = {"name": "Nuvio TV", "apps": [{
+def manifesto(versao):
+    return {"name": "Nuvio TV", "apps": [{
         "id": SLUG, "name": "Nuvio TV", "folder": ".", "color": "#0d0d0d", "icon": "icon.png",
         "description": f"Nuvio TV {versao} (app oficial, GPL-3.0): addons Stremio, conta e sincronização Nuvio, Trakt."}]}
+
+
+def instalar(log=print):
+    """Downloads and installs the latest release; the installed one is kept for rollback (repos.instalar_pasta)."""
+    versao, url, sha = ultimo_release()
+    dados = baixar(url, sha)
     with repos._trava:
         repos.PASTA.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=f".{SLUG}-", dir=repos.PASTA))
         try:
             extrair(dados, tmp)
             (tmp / "openrange-versao.txt").write_text(versao + "\n")
-            final, velho = repos.PASTA / SLUG, repos.PASTA / f".{SLUG}-velho"
-            shutil.rmtree(velho, ignore_errors=True)
-            if final.exists():
-                final.rename(velho)
-            tmp.rename(final)
-            shutil.rmtree(velho, ignore_errors=True)
+            reg = {"slug": SLUG, "url": URL_REPO, "nome": f"Nuvio TV {versao} (oficial)", "versao": versao,
+                   "atualizado": int(time.time())}
+            n, at, rem = repos.instalar_pasta(SLUG, tmp, manifesto(versao), reg)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-        n, at, rem = repos._mesclar(SLUG, manifesto, final)
-        reg = repos._ler_json(repos.REGISTRO, {"repos": []})
-        reg["repos"] = [r for r in reg.get("repos", []) if r.get("slug") != SLUG]
-        reg["repos"].append({"slug": SLUG, "url": URL_REPO, "nome": f"Nuvio TV {versao} (oficial)", "versao": versao,
-                             "atualizado": int(__import__("time").time())})
-        repos._gravar_json(repos.REGISTRO, reg)
     log(f"nuvio: Nuvio TV {versao} instalado ({len(dados) // 1024} KB, sha256 {'conferido' if sha else 'não publicado'})")
     return {"slug": SLUG, "versao": versao, "novos": n, "atualizados": at, "removidos": rem}
 

@@ -24,6 +24,11 @@ Works with the redirect `api-portal-v3.netrange.com -> PC_IP` active in our DNS:
                       the N-th (-1: all), so the TV's player doesn't draw its own under ours (tools/mkvfiltro.py)
   <repo>.apps.openrange.lan/...  apps installed from GitHub repositories (tools/repos.py; /lib/ and /relatorio too)
   PC_IP/api/inicio    launcher data: our apps + favorites (launcher.favoritos in config/openrange.json) from the last real catalog
+  PC_IP/api/atualizacoes  updates of repository apps for the launcher's banner (tools/atualizacoes.py); POST
+                      /api/atualizacoes/<instalar|adiar|dispensar|desfazer|ok> only from the TV or this PC, with
+                      X-OpenRange: 1 and no CORS (a repository app on its own origin can't trigger them)
+  PC_IP/api/apps/<id>/opcoes  the launcher's "Opções" menu for an app (green key: update, restore the kept version,
+                      hide/show, drop a store favorite; painel.opcoes_app); POST .../opcoes/<acao> like /api/atualizacoes
   PC_IP/...           static files from www/
 
 Requests to the real server use curl with the headers the TV sent (nothing more). If the real one
@@ -63,6 +68,7 @@ import repos  # noqa: E402  (apps from GitHub repositories, served on <repo>.app
 import mkvfiltro  # noqa: E402  (MKV with its embedded subtitles switched off, for the TV's player)
 import conversao  # noqa: E402  (what the TV can't play, converted by the PC into HLS, M4.4)
 import navegador  # noqa: E402  (DRM sites in an invisible Firefox on the PC, shown on the TV, M4.1)
+import atualizacoes  # noqa: E402  (update check of repository apps: launcher + panel banner)
 
 RAIZ = Path(__file__).resolve().parent.parent
 WWW = RAIZ / "www"
@@ -440,8 +446,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.preparar()
-        if urlsplit(self.path).path.startswith("/painel/api/"):     # no CORS for the panel: same-origin only
-            return self.responder(403, b"", origem="painel: preflight recusado", cors=False)
+        if urlsplit(self.path).path.startswith(("/painel/api/", "/api/atualizacoes", "/api/apps/")):   # no CORS: same-origin
+            return self.responder(403, b"", origem="preflight recusado (painel/atualizações)", cors=False)
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -471,6 +477,10 @@ class Handler(BaseHTTPRequestHandler):
         if caminho == "/api/inicio":
             corpo = json.dumps(dados_inicio(), ensure_ascii=False).encode()
             return self.responder(200, corpo, "application/json; charset=utf-8", origem="api")
+        if caminho == "/api/atualizacoes":
+            return self.responder_atualizacoes("GET", caminho, b"")
+        if re.fullmatch(r"/api/apps/\d+/opcoes", caminho):
+            return self.responder_atualizacoes("GET", caminho, b"")
         if caminho == "/api/legenda":
             return self.legenda()
         if caminho == "/api/tem-web":
@@ -832,6 +842,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder_par("POST", caminho, corpo)
         if self.host != HOST_API and caminho.startswith("/painel/api/"):
             return self.responder_painel("POST", caminho, corpo)
+        if self.host != HOST_API and (caminho.startswith("/api/atualizacoes/") or re.fullmatch(r"/api/apps/\d+/opcoes/[a-z]+", caminho)):
+            return self.responder_atualizacoes("POST", caminho, corpo)
         if caminho.startswith("/openrange/controle") and self.host != HOST_API:   # Nuvio, or ours (www/lib/controle.js)
             return self.controle("POST", caminho, corpo)
         if self.host != HOST_API and caminho.startswith("/api/nav/"):
@@ -897,6 +909,36 @@ class Handler(BaseHTTPRequestHandler):
         # the body (icons, config) is never logged
         self.responder(status, json.dumps(dados, ensure_ascii=False).encode(), "application/json; charset=utf-8",
                        origem="painel" + (f": {dados.get('erro')}" if status >= 400 else ""), cors=False)
+
+    def responder_atualizacoes(self, metodo, caminho, corpo):
+        """The launcher's update banner and "Opções" menu. POST only from the TV or this PC, with X-OpenRange (no CORS)."""
+        m = re.fullmatch(r"/api/apps/(\d+)/opcoes(?:/([a-z]+))?", caminho)
+        if metodo == "GET":
+            status, dados = painel.opcoes_app(int(m[1])) if m else (200, atualizacoes.estado())
+        else:
+            ip = self.client_address[0]
+            if ip not in ("127.0.0.1", "::1", PC_IP, painel._tv_ip_atual()) or self.headers.get("X-OpenRange") != "1":
+                status, dados = 403, {"erro": "só a TV ou este PC"}
+            else:
+                try:
+                    dados_ = json.loads(corpo) if corpo else {}
+                except ValueError:
+                    dados_ = None
+                try:
+                    if not isinstance(dados_, dict):
+                        status, dados = 400, {"erro": "JSON inválido"}
+                    elif m:
+                        status, dados = painel.opcao_app(int(m[1]), m[2])
+                    else:
+                        status, dados = atualizacoes.acao(caminho[len("/api/atualizacoes/"):], dados_, log)
+                except repos.Erro as e:
+                    status, dados = 400, {"erro": str(e)}
+                except Exception as e:
+                    log(f"atualizações: ERRO em {caminho}: {e!r}")
+                    status, dados = 500, {"erro": f"{type(e).__name__}: {e}"}
+        self.responder(status, json.dumps(dados, ensure_ascii=False).encode(), "application/json; charset=utf-8",
+                       origem="atualizações" + (f": {dados.get('erro') or dados.get('erro_acao')}" if status >= 400 else ""),
+                       cors=False)
 
     # api-portal-v3.netrange.com
     def api(self, caminho):
@@ -1111,6 +1153,7 @@ def main():
             for g in config.girar_logs():
                 log(f"log girado: {g}")
     threading.Thread(target=girar_de_hora_em_hora, daemon=True).start()
+    atualizacoes.iniciar(log)                         # update check of repository apps: now and every N hours
     if CFG["_ip_mudou"]:
         log(f"ATENÇÃO: o IP do PC mudou de {CFG['_ip_mudou']} para {PC_IP}. Na TV, o DNS precisa ser {PC_IP}.")
     if os.environ.get("DNS", "1" if CFG["dns"]["embutido"] else "0") == "1":

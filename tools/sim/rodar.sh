@@ -56,6 +56,7 @@ r "vídeo MKV sem as legendas do arquivo (/api/video)" "ERRO|mkv ok|pulado" time
 r "conversão pelo PC do que a TV não toca (HLS)" "ERRO|conversão ok|pulado" timeout 300 python3 "$AQUI/conversao.py"
 r "controle remoto das páginas da TV (tvctl, alvos)" "ERRO|controle ok" timeout 60 python3 "$AQUI/controle.py"
 r "navegador no PC: página da TV (quadros, teclas, modo vídeo)" "ERRO|ok$" timeout 60 node "$AQUI/navegador-tv.js"
+r "navegador no PC: adaptador do Crunchyroll (tempo após propaganda, Pular)" "ERRO|ok$" timeout 30 node "$AQUI/sites-crunchyroll.js"
 r "navegador no PC: Firefox invisível, D-pad, captura ao vivo" "ERRO|navegador ok|pulado" timeout 400 python3 "$AQUI/navegador.py"
 
 if (( TUDO )); then

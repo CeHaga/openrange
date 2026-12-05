@@ -234,24 +234,32 @@
     apps = d.apps; secaoPadrao = d.secao_padrao;
     desenharApps();
     desenharRepos(r.repos);
+    if (r.atualizacoes) receberAtu(r.atualizacoes);
   }
   // --- app repositories (tools/repos.py) ---
+  let reposAtuais = [];
   function desenharRepos(lista) {
+    reposAtuais = lista;
     const caixa = $('#lista-repos');
     caixa.replaceChildren();
     if (!lista.length) return caixa.append(el('p', { className: 'dica', textContent: 'Nenhum repositório adicionado.' }));
     lista.forEach((r) => {
+      const nova = r.atualizacao;
       caixa.append(el('div', { className: 'app' },
-        el('div', { className: 'info' }, el('b', { textContent: r.nome }),
-          el('small', { textContent: r.url + ' · atualizado ' + new Date(r.atualizado * 1000).toLocaleString('pt-BR') }),
+        el('div', { className: 'info' }, el('b', {}, r.nome, nova ? el('span', { className: 'etiqueta nova', textContent: 'nova: ' + nova.nova }) : ''),
+          el('small', { textContent: 'versão ' + r.versao_rotulo + ' · instalada ' + new Date(r.atualizado * 1000).toLocaleString('pt-BR') + ' · ' + r.url }),
           el('small', { textContent: r.apps.length + ' app(s): ' + r.apps.map((a) => a.name + (a.oculto ? ' (oculto)' : '')).join(', ') })),
         el('div', { className: 'botoes' },
-          el('button', { className: 'mini', textContent: 'Atualizar', onclick: () => acaoRepo(r, 'atualizar') }),
+          el('button', { className: 'mini' + (nova ? ' pri' : ''), textContent: nova ? 'Atualizar para ' + nova.nova : 'Baixar de novo',
+                         title: 'Baixa a última versão do GitHub', onclick: () => acaoRepo(r, 'atualizar') }),
+          r.anterior ? el('button', { className: 'mini', textContent: 'Restaurar ' + r.anterior.versao, title: 'Volta para a versão guardada pela última troca (a atual fica guardada no lugar dela)',
+                                      onclick: () => acaoRepo(r, 'restaurar') }) : '',
           el('button', { className: 'mini perigo', textContent: 'Remover', onclick: () => acaoRepo(r, 'remover') }))));
     });
   }
   function aposRepo(d, msg) {
     apps = d.apps; desenharApps(); desenharRepos(d.repos);
+    if (d.atualizacoes) receberAtu(d.atualizacoes);
     recado(msg + '. Na TV: vermelho no launcher recarrega.', 'ok');
   }
   async function adicionarRepo() {
@@ -264,11 +272,13 @@
   }
   async function acaoRepo(r, acao) {
     if (acao === 'remover' && !confirm(`Remover o repositório "${r.nome}" e os seus ${r.apps.length} app(s)?`)) return;
-    recado(acao === 'remover' ? 'Removendo…' : 'Atualizando ' + r.nome + '…');
+    if (acao === 'restaurar' && !confirm(`Trocar "${r.nome}" pela versão ${r.anterior.versao}? A atual (${r.versao_rotulo}) fica guardada no lugar dela.`)) return;
+    recado({ remover: 'Removendo…', restaurar: 'Restaurando ' + r.nome + '…' }[acao] || 'Atualizando ' + r.nome + '…');
     try {
       const d = await api('POST', `repos/${r.slug}/${acao}`);
-      aposRepo(d, acao === 'remover' ? 'Repositório removido' :
-        `Atualizado: ${d.ultimo.novos} novo(s), ${d.ultimo.atualizados} atualizado(s), ${d.ultimo.removidos} removido(s)`);
+      if ($('#editor').classList.contains('visivel') && editando && editando.repo === r.slug) $('#editor').classList.remove('visivel');
+      aposRepo(d, acao === 'remover' ? 'Repositório removido' : acao === 'restaurar' ? `Restaurado: ${r.nome} ${d.ultimo.versao}` :
+        `Atualizado para ${d.ultimo.versao}: ${d.ultimo.novos} novo(s), ${d.ultimo.atualizados} atualizado(s), ${d.ultimo.removidos} removido(s)`);
     } catch (x) { falhou(x); }
   }
   function alternarOculto(a) {
@@ -339,6 +349,17 @@
     $('#ed-rotulo').value = a ? a.rotulo || '' : '';
     $('#ed-arquivo').value = '';
     $('#ed-remover-icone').hidden = !(a && a.icone_proprio);
+    // an app from a repository: its version, update and rollback (the whole repository: its apps change together)
+    const r = a && a.repo ? reposAtuais.find((x) => x.slug === a.repo) : null;
+    $('#ed-versao').hidden = !r;
+    if (r) {
+      $('#ed-versao-texto').textContent = r.versao_rotulo + ' · ' + r.nome + (r.apps.length > 1 ? ` (${r.apps.length} apps, mudam juntos)` : '');
+      $('#ed-versao-botoes').replaceChildren(
+        r.atualizacao ? el('button', { className: 'mini pri', textContent: 'Atualizar para ' + r.atualizacao.nova, onclick: () => acaoRepo(r, 'atualizar') }) : '',
+        r.anterior ? el('button', { className: 'mini', textContent: 'Restaurar versão ' + r.anterior.versao,
+                                    title: 'Volta para a versão guardada pela última troca (a atual fica guardada no lugar dela)', onclick: () => acaoRepo(r, 'restaurar') })
+                   : el('span', { className: 'dica', style: 'margin:0', textContent: 'Nenhuma versão anterior guardada ainda (fica guardada a cada atualização).' }));
+    }
     previa();
     $('#editor').classList.add('visivel');
     $('#ed-nome').focus();
@@ -476,11 +497,73 @@
     } finally { log.ocupado = false; }
   }
 
+  // --- update banner (tools/atualizacoes.py; the same state as the TV launcher's banner) ---------------------
+  let atu = null, timerAtu = null;
+  const lista = (itens, fn) => itens.map(fn).join(' · ');
+  function botaoAtu(texto, acao, pri, titulo) {
+    return el('button', { className: pri ? 'pri' : '', textContent: texto, title: titulo || '', onclick: () => acaoAtu(acao).catch(falhou) });
+  }
+  function desenharAtu() {
+    const f = $('#atu-faixa'), ins = atu && atu.instalacao, d = atu ? atu.disponiveis : [];
+    let titulo = '', detalhe = '', classe = '';
+    const botoes = [];
+    if (ins && ins.ativa) {
+      classe = 'instalando';
+      titulo = 'Instalando atualizações…';
+      detalhe = `${ins.atual} (${Math.min(ins.feitos.length + ins.erros.length + 1, ins.total)} de ${ins.total})`;
+    } else if (ins) {
+      if (ins.desfeitos.length) { titulo = 'Versão anterior restaurada'; detalhe = lista(ins.desfeitos, (x) => x.nome + ' ' + x.anterior); }
+      else if (ins.feitos.length) { titulo = ins.feitos.length === 1 ? 'App atualizado' : 'Apps atualizados'; detalhe = lista(ins.feitos, (x) => x.nome + ' ' + x.versao); }
+      else titulo = 'A atualização falhou';
+      if (ins.erros.length) detalhe = (detalhe ? detalhe + ' · ' : '') + 'falhou: ' + lista(ins.erros, (x) => `${x.nome} (${x.erro})`);
+      classe = ins.erros.length ? 'erro' : 'feito';
+      botoes.push(botaoAtu('OK', 'ok', true));
+      if (ins.feitos.length) botoes.push(botaoAtu('Desfazer', 'desfazer', false, 'Volta para a versão de antes'));
+    } else if (atu && atu.mostrar && d.length) {
+      titulo = d.length === 1 ? 'Atualização disponível' : d.length + ' atualizações disponíveis';
+      detalhe = lista(d, (x) => `${x.nome} ${x.atual} → ${x.nova}`);
+      botoes.push(botaoAtu('Instalar atualizações', 'instalar', true, 'A versão atual fica guardada: dá para desfazer'),
+                  botaoAtu('Lembrar amanhã', 'adiar', false, 'Esconde este aviso (aqui e na TV) por 24 horas'),
+                  botaoAtu('Fechar', 'dispensar', false, 'Esconde até sair uma versão mais nova; a aba Apps continua mostrando'));
+    }
+    f.className = titulo ? 'visivel ' + classe : '';
+    $('#atu-titulo').textContent = titulo;
+    $('#atu-detalhe').textContent = detalhe;
+    $('#atu-botoes').replaceChildren(...botoes);
+    // Apps tab: the check's line
+    if (atu) {
+      const sel = $('#atu-intervalo'), v = String(atu.intervalo_h);
+      if (!sel.querySelector(`option[value="${v}"]`)) sel.append(el('option', { value: v, textContent: `a cada ${v} horas` }));
+      if (document.activeElement !== sel) sel.value = v;
+      $('#atu-info').textContent = atu.verificando ? 'verificando…' :
+        (atu.verificado ? 'última verificação ' + ha(atu.verificado) : 'ainda não verificou') +
+        (d.length ? ` · ${d.length} disponível(is)` : atu.verificado ? ' · tudo em dia' : '') +
+        (atu.adiado_ate ? ' · aviso adiado até ' + new Date(atu.adiado_ate * 1000).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '') +
+        (atu.erro ? ' · problema: ' + atu.erro : '');
+    }
+  }
+  function receberAtu(d) {
+    const antes = atu;
+    atu = d;
+    desenharAtu();
+    const acabou = (antes && antes.instalacao && antes.instalacao.ativa && !(d.instalacao && d.instalacao.ativa)) || (antes && antes.verificando && !d.verificando);
+    if (acabou && abaAtiva() === 'apps') carregarApps().catch(() => {});
+    clearTimeout(timerAtu);
+    timerAtu = setTimeout(puxarAtu, (d.instalacao && d.instalacao.ativa) || d.verificando ? 1500 : 60000);
+  }
+  const puxarAtu = () => api('GET', 'atualizacoes').then(receberAtu, () => { timerAtu = setTimeout(puxarAtu, 60000); });
+  async function acaoAtu(nome) {
+    if (nome === 'desfazer') recado('Restaurando a versão anterior…');
+    try { receberAtu(await api('POST', 'atualizacoes/' + nome, {})); }
+    catch (x) { puxarAtu(); throw x; }
+    if (nome === 'desfazer' && abaAtiva() === 'apps') carregarApps().catch(() => {});
+  }
+
   // --- wiring ----------------------------------------------------------------------------------------------
   const acoes = {
     diagnostico, reiniciar, 'teste-dns': testeDns, 'salvar-tv-ip': salvarTvIp, 'novo-app': () => editar(null),
     'salvar-app': salvarApp, 'cancelar-app': () => $('#editor').classList.remove('visivel'), 'remover-icone': removerIcone,
-    'salvar-rede': salvarRede, 'adicionar-repo': adicionarRepo,
+    'salvar-rede': salvarRede, 'adicionar-repo': adicionarRepo, 'verificar-atualizacoes': () => acaoAtu('verificar'),
     'instalar-nuvio': () => { $('#repo-url').value = 'https://github.com/NuvioMedia/NuvioTVSmart'; return adicionarRepo(); }, 'log-limpar': () => { log.linhas = []; desenharLog(); },
   };
   document.addEventListener('click', (ev) => {
@@ -499,6 +582,8 @@
     .then(() => recado($('#conversao-ativa').checked ? 'Conversão ligada' : 'Conversão desligada: a TV recebe os arquivos como são', 'ok'), falhou));
   $('#substituir-loja').addEventListener('change', () => api('POST', 'config', { launcher: { substituir_loja: $('#substituir-loja').checked } })
     .then(() => recado('Salvo', 'ok'), falhou));
+  $('#atu-intervalo').addEventListener('change', () => api('POST', 'config', { atualizacoes: { intervalo_h: Number($('#atu-intervalo').value) } })
+    .then(() => { recado('Salvo: procura atualizações ' + $('#atu-intervalo').selectedOptions[0].textContent, 'ok'); return puxarAtu(); }, falhou));
   $('#log-arquivo').addEventListener('change', () => carregadores.logs().catch(falhou));
   $('#log-filtro').addEventListener('input', desenharLog);
   window.addEventListener('hashchange', mostrarAba);
@@ -513,5 +598,6 @@
     if (aba === 'estado' || aba === 'passos') atualizarEstado().catch(() => {});
   }, 4000);
   mostrarAba();
+  puxarAtu();
   window.painel = { api, recado, iconeGerado };    // for the gate (tools/sim/painel-ui.js)
 })();

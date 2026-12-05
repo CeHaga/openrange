@@ -137,6 +137,7 @@
     if (modo === 'video') {
       if (e.controles && !controles && Date.now() - tSaiuControles > 1500) entrarControles();
       else if (!e.controles && controles && Date.now() - tControles > 1500) sairControles();   // older state: ignored
+      verPular();
       desenharOsd();
     }
     if (e.editavel && teclado.aberto === false && aguardandoCampo) { aguardandoCampo = false; teclado.abrir(); }
@@ -305,7 +306,6 @@
     var pl = $('osd-pular');
     porHtml(pl, est.pular ? 'OK: ' + esc(est.pular) + icone('proximo') : '');
     pl.className = est.pular ? 'visivel' : '';
-    if (est.pular && !controles) $('osd').className = 'visivel';
     if (v.pausado) $('osd').className = 'visivel';
     if (painel && $('pb-pp')) porHtml($('pb-pp'), icone(v.pausado ? 'play' : 'pausa'));
   }
@@ -317,6 +317,16 @@
     timerOsd = setTimeout(function () { if (!painel && !(est.video && est.video.pausado)) $('osd').className = ''; }, ms || 3000);
   }
   function esconderOsd() { clearTimeout(timerOsd); $('osd').className = ''; }
+  var osdVisivel = function () { return $('osd').className === 'visivel'; };
+  // a skippable segment (intro, credits…) starts: the bar comes up with "OK: Pular…" above it, and both go away
+  // by themselves after OSD_PULAR_MS without a key; the pill stays offered (any key shows it again) until it ends
+  var OSD_PULAR_MS = window.OR_OSD_PULAR_MS || 8000, pularAntes = '', pulouEm = 0;
+  function verPular() {
+    if (Date.now() - pulouEm < 4000) est.pular = '';      // just skipped: the page may still report it for a moment
+    var p = modo === 'video' && !controles ? est.pular || '' : '';
+    if (p && p !== pularAntes) mostrarOsd(OSD_PULAR_MS);
+    pularAntes = p;
+  }
   // the stream runs seconds behind the page: the TV's own <video> stops at once and plays on from its buffer (the
   // stretch up to the page's pause point; the PC cuts the still part out of the stream), so both feel immediate
   var tPausaLocal = 0;
@@ -569,12 +579,14 @@
       else if (painel) teclaPainel(nome);
       else if (nome === 'esquerda') seek(-10);
       else if (nome === 'direita') seek(10);
-      else if (nome === 'ok' && est.pular) { postar('/api/nav/tecla', { tecla: 'ok' }); est.pular = ''; desenharOsd(); }
+      // "Pular" on screen: OK takes it; with the bar hidden, OK first shows it (nothing skipped or paused unseen)
+      else if (nome === 'ok' && est.pular && !osdVisivel()) mostrarOsd(OSD_PULAR_MS);
+      else if (nome === 'ok' && est.pular) { postar('/api/nav/tecla', { tecla: 'ok' }); est.pular = ''; pularAntes = ''; pulouEm = Date.now(); mostrarOsd(3000); }
       else if (nome === 'ok') playPause();
       else if (nome === 'cima' || nome === 'baixo') abrirPainel();
       else if (nome === 'voltar' || nome === 'stop') {
         // the bar on screen: Back hides it; else it leaves the player
-        if ($('osd').className === 'visivel' && !(est.video && est.video.pausado) && !est.pular) esconderOsd();
+        if (osdVisivel() && !(est.video && est.video.pausado)) esconderOsd();
         else postar('/api/nav/tecla', { tecla: 'voltar' });
       }
       return true;

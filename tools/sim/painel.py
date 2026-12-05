@@ -35,13 +35,13 @@ def erro(msg):
     print("ERRO", msg)
 
 
-def pedir(metodo, rota, corpo=None, cabecalhos=None, bruto=False):
+def pedir(metodo, rota, corpo=None, cabecalhos=None, bruto=False, base=None):
     h = {"X-OpenRange": "1"}
     if corpo is not None:
         h["Content-Type"] = "application/json"
     h.update(cabecalhos or {})
     dados = json.dumps(corpo).encode() if corpo is not None else None
-    req = urllib.request.Request(BASE + rota, data=dados, method=metodo, headers={k: v for k, v in h.items() if v is not None})
+    req = urllib.request.Request((base or BASE) + rota, data=dados, method=metodo, headers={k: v for k, v in h.items() if v is not None})
     try:
         with urllib.request.urlopen(req, timeout=70) as r:
             status, corpo_r, hdr = r.status, r.read(), r.headers
@@ -87,13 +87,15 @@ def preparar(tmp):
 
 # fake codeload.github.com: /<owner>/<repo>/tar.gz/<ref> → a tarball built from TARBALLS[(owner, repo)] = {path: bytes}
 TARBALLS = {}
+# commit of each fake repository: (sha, ISO date) → tarball pax "comment" + /repos/<o>/<r>/commits/<ref> (tools/atualizacoes.py)
+COMMITS = {}
 # fake api.github.com for tools/nuvio.py: /repos/NuvioMedia/NuvioTVSmart/releases/latest → NUVIO["release"], /dl/<file> → NUVIO["wgt"]
 NUVIO = {}
 
 
-def tarball(arquivos, topo="repo-HEAD"):
+def tarball(arquivos, topo="repo-HEAD", commit=None):
     b = io.BytesIO()
-    with tarfile.open(fileobj=b, mode="w:gz") as t:
+    with tarfile.open(fileobj=b, mode="w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": commit} if commit else None) as t:
         for nome, dados in arquivos.items():
             info = tarfile.TarInfo(f"{topo}/{nome}")
             if dados is None:                                 # a symlink pointing out of the repository
@@ -115,12 +117,15 @@ class GitHubFalso(http.server.BaseHTTPRequestHandler):
             return self._enviar(json.dumps(NUVIO["release"]).encode(), "application/json")
         if self.path.startswith("/dl/") and "wgt" in NUVIO:
             return self._enviar(NUVIO["wgt"], "application/octet-stream")
+        if len(partes) == 5 and partes[0] == "repos" and partes[3] == "commits" and tuple(partes[1:3]) in COMMITS:
+            sha, data = COMMITS[tuple(partes[1:3])]
+            return self._enviar(json.dumps({"sha": sha, "commit": {"committer": {"date": data}}}).encode(), "application/json")
         arqs = TARBALLS.get(tuple(partes[:2])) if len(partes) >= 4 and partes[2] == "tar.gz" else None
         if arqs is None:
             self.send_response(404)
             self.end_headers()
             return
-        self._enviar(tarball(arqs), "application/x-gzip")
+        self._enviar(tarball(arqs, commit=(COMMITS.get(tuple(partes[:2])) or [None])[0]), "application/x-gzip")
 
     def _enviar(self, corpo, tipo):
         self.send_response(200)
@@ -140,7 +145,8 @@ def main():
         env = {k: v for k, v in os.environ.items() if k != "INVOCATION_ID"}
         env.update(OFFLINE="1", DNS="1", DNS_PORTA=str(PORTAS["dns"]), DNS_ENDERECO="127.0.0.1", PORTA_HTTP=str(PORTAS["http"]),
                    PORTA_HTTPS=str(PORTAS["https"]), PORTA_CELULAR=str(PORTAS["celular"]), PORTA_JFWEB=str(PORTAS["jfweb"]), PYTHONDONTWRITEBYTECODE="1",
-                   OPENRANGE_REPOS_BASE=f"http://127.0.0.1:{PORTAS['github']}", OPENRANGE_NUVIO_API=f"http://127.0.0.1:{PORTAS['github']}")
+                   OPENRANGE_REPOS_BASE=f"http://127.0.0.1:{PORTAS['github']}", OPENRANGE_NUVIO_API=f"http://127.0.0.1:{PORTAS['github']}",
+                   OPENRANGE_GITHUB_API=f"http://127.0.0.1:{PORTAS['github']}", OPENRANGE_ATUALIZACOES_ESPERA="0.3")
         saida = open(tmp / "portal.out", "w")
         proc = subprocess.Popen([sys.executable, str(tmp / "tools" / "portal.py")], cwd=tmp, env=env, stdout=saida, stderr=subprocess.STDOUT)
         for _ in range(50):
@@ -288,7 +294,22 @@ def pedir_host(host, caminho):
         return e.code, e.read(), e.headers
 
 
+def esperar_atu(cond, base=None, s=15):
+    """GET atualizacoes (panel, or the TV's /api/atualizacoes with base=TV) until cond(state)."""
+    d = {}
+    for _ in range(s * 10):
+        st, d = pedir("GET", "/api/atualizacoes" if base else "/painel/api/atualizacoes", base=base)
+        if st == 200 and cond(d):
+            return d
+        time.sleep(0.1)
+    return d
+
+
 def testes_repos(tmp, painel):
+    d = esperar_atu(lambda d: d.get("verificado"))
+    checar(d.get("verificado") and not d.get("disponiveis") and d.get("intervalo_h") == 24 and not d.get("mostrar"),
+           f"atualizações: a verificação ao subir o portal não rodou ({d})")
+    COMMITS[("Teste", "apps")] = ("a" * 40, "2020-01-01T00:00:00Z")
     manifesto = {"name": "Apps de teste", "apps": [
         {"id": "relogio", "name": "Relógio", "description": "um relógio", "folder": "apps/relogio", "icon": "apps/relogio/icone.png",
          "color": "#336699", "section": "Extras"},
@@ -336,11 +357,117 @@ def testes_repos(tmp, painel):
     checar(st == 200 and len(meus) == 1 and meus[0]["name"] == "Relógio 2" and meus[0].get("oculto") and meus[0]["secao"] == "Minha"
            and d["ultimo"]["removidos"] == 1, f"repos: atualizar ({st} {meus})")
     checar(len(d.get("repos", [])) == 1 and d["repos"][0]["nome"] == "Apps de teste", f"repos: lista ({d.get('repos')})")
+    r = d["repos"][0]
+    checar(r.get("commit") == "a" * 40 and r["versao_rotulo"].startswith("aaaaaaa") and r.get("anterior") is None,
+           f"repos: commit do tarball registrado; mesma versão de novo não guarda anterior ({r})")
+    testes_atualizacoes(tmp, manifesto)
     st, d = pedir("POST", "/painel/api/repos/teste-apps/remover")
     checar(st == 200 and not any(a.get("repo") for a in d.get("apps", [])) and not (tmp / "apps-repos" / "teste-apps").exists()
-           and not d.get("repos"), f"repos: remover ({st})")
+           and not (tmp / "apps-repos" / ".anterior-teste-apps").exists() and not d.get("repos"), f"repos: remover ({st})")
     print("## repositórios ok (GitHub falso: instalar, host próprio, DNS, ocultar, atualizar mantendo escolhas, remover)")
     testes_nuvio(tmp)
+
+
+def testes_atualizacoes(tmp, manifesto):
+    """Update check (tools/atualizacoes.py), the banner's choices from the TV and the panel, install, undo, rollback."""
+    TV = f"http://127.0.0.1:{PORTAS['http']}"                    # the test client is the TV (rede.tv_ip = 127.0.0.1)
+    chave = ("Teste", "apps")
+
+    def nova_versao(letra, data, nome):
+        COMMITS[chave] = (letra * 40, data)
+        manifesto["apps"][0]["name"] = nome
+        TARBALLS[chave]["openrange-apps.json"] = json.dumps(manifesto).encode()
+        pedir("POST", "/painel/api/atualizacoes/verificar")
+        return esperar_atu(lambda d: d.get("verificado") and not d.get("verificando"))
+
+    def app_relogio():
+        return next((a for a in pedir("GET", "/painel/api/apps")[1]["apps"] if a.get("app") == "relogio"), {})
+
+    def repo():
+        return pedir("GET", "/painel/api/repos")[1]["repos"][0]
+
+    d = nova_versao("b", "2030-01-01T00:00:00Z", "Relógio 3")
+    p = (d.get("disponiveis") or [{}])[0]
+    checar(p.get("slug") == "teste-apps" and p.get("chave") == "b" * 40 and p.get("atual", "").startswith("aaaaaaa")
+           and p.get("nova", "").startswith("bbbbbbb de 01/01/2030") and d.get("mostrar"), f"atualizações: commit novo não achado ({d})")
+    checar(repo().get("atualizacao", {}).get("chave") == "b" * 40, "atualizações: a lista de repositórios devia marcar a nova")
+    checar(esperar_atu(lambda d: d.get("mostrar"), base=TV).get("mostrar"), "atualizações: /api/atualizacoes (TV) devia mostrar a faixa")
+    # TV-side actions: header, no CORS
+    checar(pedir("POST", "/api/atualizacoes/dispensar", {}, base=TV, cabecalhos={"X-OpenRange": None})[0] == 403,
+           "atualizações: POST da TV sem X-OpenRange devia dar 403")
+    st, _, hdr = pedir("OPTIONS", "/api/atualizacoes/instalar", bruto=True, base=TV,
+                       cabecalhos={"Access-Control-Request-Method": "POST", "Origin": "http://teste-apps.apps.openrange.lan"})
+    checar(st == 403 and not hdr.get("Access-Control-Allow-Origin"), f"atualizações: preflight de outra origem devia ser recusado ({st})")
+    st, d = pedir("POST", "/api/atualizacoes/dispensar", {}, base=TV)
+    checar(st == 200 and not d.get("mostrar") and len(d.get("disponiveis", [])) == 1, f"atualizações: Fechar ({st} {d})")
+    d = nova_versao("c", "2030-02-01T00:00:00Z", "Relógio 4")
+    checar(d.get("mostrar") and d["disponiveis"][0]["chave"] == "c" * 40, f"atualizações: versão mais nova que a fechada devia voltar ({d})")
+    # install from the TV
+    st, d = pedir("POST", "/api/atualizacoes/instalar", {}, base=TV)
+    checar(st == 200 and (d.get("instalacao") or {}).get("total") == 1, f"atualizações: instalar ({st} {d})")
+    d = esperar_atu(lambda d: d.get("instalacao") and not d["instalacao"]["ativa"], base=TV, s=30)
+    ins = d.get("instalacao") or {}
+    a, r = app_relogio(), repo()
+    checar(len(ins.get("feitos", [])) == 1 and not ins.get("erros") and not d.get("disponiveis") and not d.get("mostrar")
+           and a.get("name") == "Relógio 4" and a.get("oculto") and a.get("secao") == "Minha"
+           and r["versao_rotulo"].startswith("ccccccc") and r["anterior"]["versao"].startswith("aaaaaaa"),
+           f"atualizações: depois de instalar ({ins} · {a} · {r.get('versao_rotulo')} / {r.get('anterior')})")
+    checar(pedir_host("teste-apps.apps.openrange.lan", "/.openrange-instalacao.json")[0] == 404, "repos: registro da instalação não pode ser servido")
+    # undo from the TV: the previous version is back, the undone one doesn't bring the banner back
+    st, d = pedir("POST", "/api/atualizacoes/desfazer", {}, base=TV)
+    a, r = app_relogio(), repo()
+    checar(st == 200 and len(d["instalacao"]["desfeitos"]) == 1 and a.get("name") == "Relógio 2" and a.get("oculto")
+           and r["versao_rotulo"].startswith("aaaaaaa") and r["anterior"]["versao"].startswith("ccccccc")
+           and len(d.get("disponiveis", [])) == 1 and not d.get("mostrar"), f"atualizações: desfazer ({st} {d} · {a.get('name')} · {r})")
+    st, d = pedir("POST", "/api/atualizacoes/ok", {}, base=TV)
+    checar(st == 200 and d.get("instalacao") is None, "atualizações: OK devia tirar o resultado")
+    # rollback from the panel = redo here
+    st, d = pedir("POST", "/painel/api/repos/teste-apps/restaurar")
+    a = app_relogio()
+    checar(st == 200 and d["ultimo"]["versao"].startswith("ccccccc") and a.get("name") == "Relógio 4"
+           and d["repos"][0]["anterior"]["versao"].startswith("aaaaaaa") and not d["atualizacoes"]["disponiveis"],
+           f"atualizações: restaurar pelo painel ({st} {d.get('ultimo')} {a} {d.get('atualizacoes')})")
+    # "Lembrar amanhã"
+    d = nova_versao("d", "2030-03-01T00:00:00Z", "Relógio 5")
+    st, d = pedir("POST", "/painel/api/atualizacoes/adiar", {})
+    checar(st == 200 and not d.get("mostrar") and d.get("adiado_ate", 0) > time.time() + 23 * 3600 and len(d["disponiveis"]) == 1,
+           f"atualizações: Lembrar amanhã ({st} {d})")
+    # interval
+    st, _ = pedir("POST", "/painel/api/config", {"atualizacoes": {"intervalo_h": 6}})
+    checar(st == 200 and pedir("GET", "/painel/api/atualizacoes")[1].get("intervalo_h") == 6
+           and pedir("GET", "/painel/api/config")[1]["atualizacoes"]["intervalo_h"] == 6, "atualizações: intervalo de 6 h")
+    checar(pedir("POST", "/painel/api/config", {"atualizacoes": {"intervalo_h": 0}})[0] == 400, "atualizações: intervalo 0 devia ser recusado")
+    # an install from before commits were recorded: the commit's date against the install's date
+    arq = tmp / "config" / "repos.json"
+    reg = json.loads(arq.read_text())
+    for r in reg["repos"]:
+        r.pop("commit", None), r.pop("data_commit", None)
+        r["atualizado"] = int(time.time())
+    arq.write_text(json.dumps(reg))
+    COMMITS[chave] = ("e" * 40, "2020-06-01T00:00:00Z")
+    pedir("POST", "/painel/api/atualizacoes/verificar")
+    d = esperar_atu(lambda d: not d.get("verificando"))
+    checar(not d.get("disponiveis") and repo().get("commit") == "e" * 40, f"atualizações: instalação antiga com commit mais velho ({d} · {repo()})")
+    # the launcher's "Opções" (green key): rollback, hide/show, store favorite; only the TV/PC with the header
+    aid = app_relogio()["id"]
+    st, m = pedir("GET", f"/api/apps/{aid}/opcoes", base=TV)
+    acoes = [i["acao"] for i in m.get("itens", [])]
+    checar(st == 200 and m.get("titulo") == "Relógio 4" and "restaurar" in acoes and "mostrar" in acoes and "verificar" in acoes
+           and any(i["nome"].startswith("Restaurar versão aaaaaaa") for i in m["itens"]), f"opções: menu do app de repositório ({st} {m})")
+    checar(pedir("POST", f"/api/apps/{aid}/opcoes/restaurar", {}, base=TV, cabecalhos={"X-OpenRange": None})[0] == 403, "opções: sem cabeçalho devia dar 403")
+    checar(pedir("POST", f"/api/apps/{aid}/opcoes/atualizar", {}, base=TV)[0] == 409, "opções: ação fora do menu devia dar 409")
+    st, d = pedir("POST", f"/api/apps/{aid}/opcoes/restaurar", {}, base=TV)
+    checar(st == 200 and "restaurada" in d.get("msg", "") and app_relogio().get("name") == "Relógio 2", f"opções: restaurar pela TV ({st} {d})")
+    st, d = pedir("POST", f"/api/apps/{aid}/opcoes/mostrar", {}, base=TV)
+    checar(st == 200 and not app_relogio().get("oculto") and app_relogio().get("secao") == "Minha", f"opções: mostrar ({st} {d})")
+    st, m = pedir("GET", "/api/apps/55/opcoes", base=TV)
+    checar(st == 200 and [i["acao"] for i in m.get("itens", [])] == ["desfavoritar"], f"opções: favorito da loja ({st} {m})")
+    st, d = pedir("POST", "/api/apps/55/opcoes/desfavoritar", {}, base=TV)
+    checar(st == 200 and 55 not in json.loads((tmp / "config" / "openrange.json").read_text())["launcher"]["favoritos"], f"opções: tirar dos favoritos ({st} {d})")
+    checar(pedir("GET", "/api/apps/123456/opcoes", base=TV)[0] == 404, "opções: app desconhecido devia dar 404")
+    pedir("POST", "/painel/api/favoritos", {"favoritos": [55]})              # as the store tests below expect
+    print("## opções do launcher ok (restaurar, mostrar, tirar favorito, 403/409/404)")
+    print("## atualizações ok (ao subir, commit novo, Fechar, versão mais nova volta, instalar pela TV, desfazer, restaurar, Lembrar amanhã, intervalo)")
 
 
 def testes_nuvio(tmp):
@@ -381,6 +508,10 @@ def testes_nuvio(tmp):
     checar(st == 200 and b"OpenRange" in corpo, "nuvio: hls.js do OpenRange por cima do original")
     checar(pedir_host(host, "/openrange/plataforma.js")[0] == 200 and pedir_host(host, "/config.xml")[0] == 404, "nuvio: camada/plataforma")
     publicar("v9.2.0", wgt(b"var nuvio=2;"), digest="0" * 64)
+    pedir("POST", "/painel/api/atualizacoes/verificar")
+    d = esperar_atu(lambda d: not d.get("verificando") and any(x["slug"] == "nuviotv" for x in d.get("disponiveis", [])))
+    checar(any(x["slug"] == "nuviotv" and x["nova"] == "v9.2.0" and x["atual"] == "v9.1.0" for x in d.get("disponiveis", [])),
+           f"nuvio: release novo devia aparecer como atualização ({d.get('disponiveis')})")
     st, d = pedir("POST", "/painel/api/repos/nuviotv/atualizar")
     checar(st == 400 and "SHA-256" in d.get("erro", "") and pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=1;",
            f"nuvio: pacote com SHA-256 errado devia ser recusado sem tocar no instalado ({st} {d})")
@@ -388,6 +519,12 @@ def testes_nuvio(tmp):
     st, d = pedir("POST", "/painel/api/repos/nuviotv/atualizar")
     checar(st == 200 and pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=2;" and (pasta / "openrange-versao.txt").read_text().strip() == "v9.2.0"
            and sum(1 for a in d.get("apps", []) if a.get("repo") == "nuviotv") == 1, f"nuvio: atualizar ({st})")
+    st, d = pedir("POST", "/painel/api/repos/nuviotv/restaurar")
+    checar(st == 200 and pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=1;" and (pasta / "openrange-versao.txt").read_text().strip() == "v9.1.0"
+           and any(r.get("nome") == "Nuvio TV v9.1.0 (oficial)" and r["anterior"]["versao"] == "v9.2.0" for r in d.get("repos", [])),
+           f"nuvio: voltar para a versão anterior ({st} {str(d.get('repos'))[:300]})")
+    st, d = pedir("POST", "/painel/api/repos/nuviotv/restaurar")
+    checar(st == 200 and pedir_host(host, "/app.bundle.js")[1] == b"var nuvio=2;", "nuvio: restaurar de novo refaz a atualização")
     st, d = pedir("POST", "/painel/api/repos/nuviotv/remover")
     checar(st == 200 and not pasta.exists() and not any(a.get("repo") for a in d.get("apps", [])), f"nuvio: remover ({st})")
     print("## Nuvio TV ok (release .wgt com SHA-256, sem partes Tizen, camada OpenRange por cima, atualizar, remover)")

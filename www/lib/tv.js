@@ -10,6 +10,7 @@
  *   elements with class="focavel" get focus from the arrows; OK = click() on the focused element
  *   tv.ao('vermelho', function () { ... return true; });   // true = key handled (no default action)
  *   tv.log('texto') / tv.aviso('texto') / tv.json(url, function (erro, dados) { ... })
+ *   tv.prender(el) / tv.prender(null)   // the arrows move only among el's focusables (a menu over the page)
  *
  * Keys measured in the QJY runtime on 2026-11-15 (docs/tv-platform.md). Those marked "?" are the
  * HbbTV/OIPF default and not yet confirmed on this remote.
@@ -149,8 +150,10 @@
   }
 
   // Picks the neighbour in that direction: distance along the arrow's axis + penalty for drift on the other axis.
+  var preso = null;
+  function prender(el) { preso = el || null; }
   function mover(dir) {
-    var els = focaveis();
+    var els = focaveis(preso);
     if (!els.length) return false;
     if (!atual || els.indexOf(atual) < 0) { focar(els[0]); return true; }
     var a = atual.getBoundingClientRect();
@@ -202,7 +205,7 @@
 
   w.tv = {
     iniciar: iniciar, ao: ao, log: log, aviso: aviso, json: json, enviar: enviar,
-    focar: focar, mover: mover, focaveis: focaveis, voltar: voltar,
+    focar: focar, mover: mover, focaveis: focaveis, voltar: voltar, prender: prender,
     get atual() { return atual; }
   };
   // remote control from the PC, a debug tool (tools/tvctl.py; project rule: on every OpenRange page on the TV)

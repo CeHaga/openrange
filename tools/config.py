@@ -50,6 +50,7 @@ PADRAO = {
     "portas": {"dns": 53, "http": 80, "https": 443, "celular": 8090, "jfweb": 8097},
     "launcher": {"favoritos": [], "substituir_loja": True},
     "conversao": {"ativa": True},             # the PC converts what the TV can't play (tools/conversao.py)
+    "atualizacoes": {"intervalo_h": 24},      # update check of repository apps (tools/atualizacoes.py)
     "logs": {"max_mb": 5, "manter": 3},
 }
 

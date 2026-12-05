@@ -7,12 +7,17 @@ from GitHub, checks the manifest, unpacks it into apps-repos/<slug>/ and lists i
 (with "repo": <slug>, so updating or removing the repository updates or removes them; the user's choices — section,
 hidden, order, TV home screen — are kept on update).
 
+Every install records the commit it came from (the tarball's pax "comment", or Nuvio's release tag) in
+config/repos.json, which tools/atualizacoes.py compares with GitHub. An update keeps the version it replaces in
+apps-repos/.anterior-<slug>/ (with .openrange-instalacao.json: its registry entry and manifest), and `restaurar`
+swaps the two back (rollback; doing it again redoes the update). Names starting with "." are never served.
+
 Apps that live in the repository are served by tools/portal.py at http://<slug>.apps.openrange.lan/<folder>/: one
 origin per repository (our DNS answers *.apps.openrange.lan with this PC), so a third-party app can't read the
 localStorage of our own apps (Jellyfin tokens) nor of another repository's apps. /lib/ (tv.js, fonts) and /relatorio
 work on those hosts too. The official Nuvio TV repository is special: its release build is installed (tools/nuvio.py).
 
-  python3 tools/repos.py adicionar <url>   |   atualizar <slug>   |   remover <slug>   |   listar
+  python3 tools/repos.py adicionar <url>   |   atualizar <slug>   |   restaurar <slug>   |   remover <slug>   |   listar
 OPENRANGE_REPOS_BASE=http://127.0.0.1:PORT → tarballs from there instead of codeload.github.com (simulation gate).
 """
 import io
@@ -39,6 +44,7 @@ APPS = RAIZ / "config" / "apps-proprios.json"
 ICONES = RAIZ / "config" / "icones"
 DOMINIO = config.DOMINIO_APPS
 MANIFESTO = "openrange-apps.json"
+INSTALACAO = ".openrange-instalacao.json"     # inside each installed folder: {"registro": {...}, "manifesto": {...}}
 BASE = os.environ.get("OPENRANGE_REPOS_BASE", "https://codeload.github.com")
 MAX_TARBALL = 60 * 1024 * 1024
 MAX_EXTRAIDO = 200 * 1024 * 1024
@@ -105,7 +111,7 @@ def baixar(dono, repo, ref):
 
 def extrair(dados, destino):
     """Unpacks a GitHub tarball (one top folder, dropped) into destino. Regular files and folders only: no links,
-    nothing outside destino, size and count limits."""
+    nothing outside destino, size and count limits. Returns the commit SHA GitHub puts in the pax header ('' if none)."""
     try:
         t = tarfile.open(fileobj=io.BytesIO(dados), mode="r:gz")
     except (tarfile.TarError, OSError, EOFError):
@@ -129,6 +135,8 @@ def extrair(dados, destino):
             f = t.extractfile(m)
             with open(alvo, "wb") as saida:
                 shutil.copyfileobj(f, saida)
+        commit = str(t.pax_headers.get("comment", ""))
+    return commit if re.match(r"^[0-9a-f]{40}$", commit) else ""
 
 
 def _relativo(raiz, caminho, oque):
@@ -260,12 +268,96 @@ def _mesclar(slug, manifesto, raiz):
     return novos, atualizados, len(removidos)
 
 
+def registros():
+    return _ler_json(REGISTRO, {"repos": []}).get("repos", [])
+
+
+def registro(slug):
+    return next((r for r in registros() if r.get("slug") == slug), None)
+
+
+def _registrar(r):
+    reg = _ler_json(REGISTRO, {"repos": []})
+    lista = reg.get("repos", [])
+    i = next((i for i, x in enumerate(lista) if x.get("slug") == r["slug"]), None)
+    if i is None:
+        lista.append(r)
+    else:
+        lista[i] = r
+    reg["repos"] = lista
+    _gravar_json(REGISTRO, reg)
+
+
+def anotar(slug, **campos):
+    """Adds fields to a registry entry (tools/atualizacoes.py: the commit a legacy install is known to be at)."""
+    with _trava:
+        r = registro(slug)
+        if r:
+            r.update(campos)
+            _registrar(r)
+
+
+def versao_de(r):
+    """Short label of an installed version: release tag, or commit (+ its date), or the install date."""
+    if not r:
+        return ""
+    if r.get("versao"):
+        return str(r["versao"])
+    if r.get("commit"):
+        data = str(r.get("data_commit") or "")
+        return r["commit"][:7] + (f" de {data[8:10]}/{data[5:7]}/{data[:4]}" if len(data) >= 10 else "")
+    return "instalada em " + time.strftime("%d/%m/%Y", time.localtime(r.get("atualizado") or 0))
+
+
+def chave_de(r):
+    """What identifies an installed version for the update check: release tag or commit SHA ('' = unknown)."""
+    return str((r or {}).get("versao") or (r or {}).get("commit") or "")
+
+
+def _pasta_anterior(slug):
+    return PASTA / f".anterior-{slug}"
+
+
+def anterior(slug):
+    """Registry entry of the version kept for rollback, or None."""
+    if not re.match(r"^[a-z0-9-]{1,63}$", slug or "") or not (_pasta_anterior(slug) / INSTALACAO).is_file():
+        return None
+    return _ler_json(_pasta_anterior(slug) / INSTALACAO, {}).get("registro")
+
+
 def listar():
-    reg = _ler_json(REGISTRO, {"repos": []}).get("repos", [])
+    reg = registros()
     apps = _ler_json(APPS, {"apps": []}).get("apps", [])
     for r in reg:
         r["apps"] = [{"id": a["id"], "name": a.get("name"), "oculto": bool(a.get("oculto"))} for a in apps if a.get("repo") == r["slug"]]
+        r["versao_rotulo"] = versao_de(r)
+        ant = anterior(r["slug"])
+        r["anterior"] = {"versao": versao_de(ant), "atualizado": ant.get("atualizado")} if ant else None
     return {"repos": reg, "dominio": DOMINIO}
+
+
+def instalar_pasta(slug, tmp, manifesto, reg):
+    """Call with _trava held and the new version unpacked in tmp (inside PASTA). Swaps it in; the installed version
+    is kept as the previous one (rollback) unless it is the same version. Lists the apps and records reg.
+    Returns (added, updated, removed) counts."""
+    final, ant = PASTA / slug, _pasta_anterior(slug)
+    _gravar_json(tmp / INSTALACAO, {"registro": reg, "manifesto": manifesto})
+    if final.exists():
+        velho = _ler_json(final / INSTALACAO, {}).get("registro") or registro(slug)
+        if velho and chave_de(velho) and chave_de(velho) == chave_de(reg):
+            lixo = PASTA / f".{slug}-velho"                        # same version again: nothing to roll back to
+            shutil.rmtree(lixo, ignore_errors=True)
+            final.rename(lixo)
+            shutil.rmtree(lixo, ignore_errors=True)
+        else:
+            if velho and not (final / INSTALACAO).is_file():       # installed before rollback existed
+                _gravar_json(final / INSTALACAO, {"registro": velho})
+            shutil.rmtree(ant, ignore_errors=True)
+            final.rename(ant)
+    tmp.rename(final)
+    contas = _mesclar(slug, manifesto, final)
+    _registrar(reg)
+    return contas
 
 
 def adicionar(url, log=print):
@@ -279,26 +371,21 @@ def adicionar(url, log=print):
         PASTA.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=f".{slug}-", dir=PASTA))
         try:
-            extrair(dados, tmp)
+            commit = extrair(dados, tmp)
             manifesto = ler_manifesto(tmp)
-            final = PASTA / slug
-            velho = PASTA / f".{slug}-velho"
-            shutil.rmtree(velho, ignore_errors=True)
-            if final.exists():
-                final.rename(velho)
-            tmp.rename(final)
-            shutil.rmtree(velho, ignore_errors=True)
+            velho = registro(slug) or {}
+            reg = {"slug": slug, "url": f"https://github.com/{dono}/{repo}" + (f"/tree/{ref}" if ref else ""),
+                   "nome": manifesto["name"] or f"{dono}/{repo}", "atualizado": int(time.time())}
+            if commit:
+                reg["commit"] = commit
+                if velho.get("commit") == commit and velho.get("data_commit"):
+                    reg["data_commit"] = velho["data_commit"]
+            n, at, rem = instalar_pasta(slug, tmp, manifesto, reg)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-        n, at, rem = _mesclar(slug, manifesto, final)
-        reg = _ler_json(REGISTRO, {"repos": []})
-        reg["repos"] = [r for r in reg.get("repos", []) if r.get("slug") != slug]
-        reg["repos"].append({"slug": slug, "url": f"https://github.com/{dono}/{repo}" + (f"/tree/{ref}" if ref else ""),
-                             "nome": manifesto["name"] or f"{dono}/{repo}", "atualizado": int(time.time())})
-        _gravar_json(REGISTRO, reg)
-    log(f"repos: {slug} instalado ({n} novos, {at} atualizados, {rem} removidos)")
-    return {"slug": slug, "novos": n, "atualizados": at, "removidos": rem}
+    log(f"repos: {slug} instalado ({versao_de(reg)}; {n} novos, {at} atualizados, {rem} removidos)")
+    return {"slug": slug, "versao": versao_de(reg), "novos": n, "atualizados": at, "removidos": rem}
 
 
 def atualizar(slug, log=print):
@@ -306,6 +393,38 @@ def atualizar(slug, log=print):
     if not r:
         raise Erro("repositório não encontrado")
     return adicionar(r["url"], log)
+
+
+def restaurar(slug, log=print):
+    """Rollback: the version kept by the last update comes back and the current one becomes the kept one."""
+    with _trava:
+        final, ant = PASTA / slug, _pasta_anterior(slug)
+        if not registro(slug):
+            raise Erro("repositório não encontrado")
+        if not anterior(slug) or not final.is_dir():
+            raise Erro("não há versão anterior guardada deste repositório")
+        info = _ler_json(ant / INSTALACAO, {})
+        reg = dict(info["registro"], slug=slug)
+        manifesto = info.get("manifesto")
+        if not manifesto:                                          # kept from an install older than rollback
+            if slug == "nuviotv":
+                import nuvio
+                manifesto = nuvio.manifesto(reg.get("versao", "?"))
+            else:
+                manifesto = ler_manifesto(ant)
+        atual = _ler_json(final / INSTALACAO, {}).get("registro") or registro(slug)
+        if not (final / INSTALACAO).is_file():
+            _gravar_json(final / INSTALACAO, {"registro": atual})
+        troca = PASTA / f".troca-{slug}"
+        shutil.rmtree(troca, ignore_errors=True)
+        final.rename(troca)
+        ant.rename(final)
+        troca.rename(ant)
+        n, at, rem = _mesclar(slug, manifesto, final)
+        _registrar(reg)
+    log(f"repos: {slug} restaurado para {versao_de(reg)} (desfeita: {versao_de(atual)})")
+    return {"slug": slug, "versao": versao_de(reg), "desfeita": versao_de(atual), "chave_desfeita": chave_de(atual),
+            "novos": n, "atualizados": at, "removidos": rem}
 
 
 def remover(slug, log=print):
@@ -325,6 +444,7 @@ def remover(slug, log=print):
                 p.unlink()
         if re.match(r"^[a-z0-9-]{1,63}$", slug):
             shutil.rmtree(PASTA / slug, ignore_errors=True)
+            shutil.rmtree(_pasta_anterior(slug), ignore_errors=True)
     log(f"repos: {slug} removido ({len(fora)} apps)")
     return {"removidos": len(fora)}
 
@@ -372,6 +492,8 @@ def main(args):
             print(adicionar(args[1]))
         elif args[:1] == ["atualizar"] and len(args) == 2:
             print(atualizar(args[1]))
+        elif args[:1] == ["restaurar"] and len(args) == 2:
+            print(restaurar(args[1]))
         elif args[:1] == ["remover"] and len(args) == 2:
             print(remover(args[1]))
         elif args[:1] == ["listar"]:

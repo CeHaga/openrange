@@ -14,7 +14,9 @@ preflight, which the portal refuses for /painel/). Other LAN devices get 403.
                                "Todos os apps" in the launcher)
   GET  repos                   app repositories (tools/repos.py) and their apps
   POST repos {url}             add (or update) a GitHub repository with an openrange-apps.json
-  POST repos/<slug>/atualizar · POST repos/<slug>/remover
+  POST repos/<slug>/atualizar · POST repos/<slug>/remover · POST repos/<slug>/restaurar (rollback to the kept version)
+  GET  atualizacoes            update check of repository apps (tools/atualizacoes.py): found updates, banner state
+  POST atualizacoes/<acao>     verificar | instalar {slugs?} | adiar | dispensar | desfazer | ok (shared with the TV)
   POST apps/<id>/icone         {tipo, dados(base64)} or {remover: true}: own icon in config/icones/
   GET  catalogo?q=             store catalog (last real copy) for picking favorites
   POST favoritos               launcher.favoritos (store app ids, in order)
@@ -34,6 +36,7 @@ import threading
 import time
 from pathlib import Path
 
+import atualizacoes
 import config
 import repos
 
@@ -310,6 +313,7 @@ def ler_config():
             "redirects": b.get("redirects", []), "dns": b.get("dns", {}),
             "launcher": {"substituir_loja": b.get("launcher", {}).get("substituir_loja", True)},
             "conversao": {"ativa": (b.get("conversao") or {}).get("ativa", True)},
+            "atualizacoes": {"intervalo_h": atualizacoes.intervalo_h()},
             "logs": b.get("logs", {}), "portas": b.get("portas", {})}
 
 
@@ -340,6 +344,17 @@ def salvar_config(novo):
     conv = novo.get("conversao") or {}
     if "ativa" in conv:                                 # read on every video request: no restart needed
         b.setdefault("conversao", {})["ativa"] = bool(conv["ativa"])
+    atu = novo.get("atualizacoes") or {}
+    mudou_intervalo = False
+    if "intervalo_h" in atu:
+        try:
+            v = int(atu["intervalo_h"])
+            if not atualizacoes.INTERVALO_MIN <= v <= atualizacoes.INTERVALO_MAX:
+                raise ValueError
+            b.setdefault("atualizacoes", {})["intervalo_h"] = v
+            mudou_intervalo = True
+        except (TypeError, ValueError):
+            erros.append(f"intervalo de verificação: horas de {atualizacoes.INTERVALO_MIN} a {atualizacoes.INTERVALO_MAX}")
     lan = novo.get("launcher") or {}
     if "substituir_loja" in lan:
         b.setdefault("launcher", {})["substituir_loja"] = bool(lan["substituir_loja"])
@@ -357,6 +372,8 @@ def salvar_config(novo):
         return 400, {"erro": "; ".join(erros)}
     with _trava:
         config.salvar(b)
+    if mudou_intervalo:
+        atualizacoes.intervalo_mudou()
     CTX["log"]("painel: config/openrange.json salvo")
     return 200, {"ok": True, "reiniciar": _base_reinicio() != CTX["base"]}
 
@@ -516,6 +533,88 @@ def salvar_favoritos(ids):
     return 200, {"ok": True}
 
 
+# --- the TV launcher's "Opções" menu (green key on an app; routes in portal.py) ---------------------------
+def _gravar_apps(dados):
+    tmp = APPS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n")
+    tmp.replace(APPS)
+
+
+def opcoes_app(app_id):
+    """(status, {titulo, detalhe, itens: [{acao, nome, ajuda, desativado?}]}) for the app the TV has selected."""
+    a = next((x for x in _ler_apps().get("apps", []) if x.get("id") == app_id), None)
+    if a is None:
+        favs = (_ler_bruto().get("launcher") or {}).get("favoritos", [])
+        if app_id not in favs:
+            return 404, {"erro": "app desconhecido"}
+        nome = next((x.get("name") for x in CTX["catalogo"]() if x.get("id") == app_id), f"app {app_id}")
+        return 200, {"titulo": nome, "detalhe": "App da loja da TV (favorito)", "itens": [
+            {"acao": "desfavoritar", "nome": "Tirar dos favoritos",
+             "ajuda": "Sai de “Da loja” no launcher. Volta pelo painel do PC, aba Loja."}]}
+    itens, detalhe = [], "App do OpenRange"
+    slug = a.get("repo")
+    if slug:
+        r = repos.registro(slug) or {}
+        n = sum(1 for x in _ler_apps().get("apps", []) if x.get("repo") == slug)
+        junto = f" (os {n} apps do repositório juntos)" if n > 1 else ""
+        detalhe = f"Versão {repos.versao_de(r)} · {r.get('url', '').replace('https://github.com/', 'github.com/')}"
+        pend = next((d for d in atualizacoes.estado()["disponiveis"] if d["slug"] == slug), None)
+        if pend:
+            itens.append({"acao": "atualizar", "nome": f"Atualizar para {pend['nova']}",
+                          "ajuda": "Baixa e instala agora" + junto + ". A versão atual fica guardada para voltar."})
+        ant = repos.anterior(slug)
+        if ant:
+            itens.append({"acao": "restaurar", "nome": f"Restaurar versão {repos.versao_de(ant)}",
+                          "ajuda": "Volta para a versão guardada na última troca" + junto + ". A atual fica guardada no lugar dela."})
+        else:
+            itens.append({"acao": "", "nome": "Restaurar versão anterior", "desativado": True,
+                          "ajuda": "Nenhuma versão guardada ainda: ela fica guardada a cada atualização."})
+        if not pend:
+            itens.append({"acao": "verificar", "nome": "Procurar atualização agora",
+                          "ajuda": "Pergunta ao GitHub agora; se houver, aparece o aviso no topo do launcher."})
+    oculto = bool(a.get("oculto"))
+    itens.append({"acao": "mostrar" if oculto else "ocultar", "nome": "Mostrar no launcher" if oculto else "Ocultar do launcher",
+                  "ajuda": "Volta para a sua seção no launcher." if oculto else "Fica só em “Todos os apps” (o bloco + da primeira fileira)."})
+    return 200, {"titulo": a.get("name", ""), "detalhe": detalhe, "itens": itens}
+
+
+def opcao_app(app_id, acao):
+    """(status, {ok, msg}) for an item of the "Opções" menu; msg is shown on the TV."""
+    st, menu = opcoes_app(app_id)
+    if st != 200:
+        return st, menu
+    if acao not in {i["acao"] for i in menu["itens"] if i["acao"]}:
+        return 409, {"erro": "essa opção não vale mais para este app"}
+    if acao == "desfavoritar":
+        b = _ler_bruto()
+        b.setdefault("launcher", {})["favoritos"] = [i for i in b["launcher"].get("favoritos", []) if i != app_id]
+        with _trava:
+            config.salvar(b)
+        CTX["log"](f"launcher: {menu['titulo']} saiu dos favoritos (TV)")
+        return 200, {"ok": True, "msg": f"{menu['titulo']} saiu dos favoritos"}
+    if acao in ("ocultar", "mostrar"):
+        with _trava:
+            dados = _ler_apps()
+            for a in dados.get("apps", []):
+                if a.get("id") == app_id:
+                    if acao == "ocultar":
+                        a["oculto"] = True
+                    else:
+                        a.pop("oculto", None)
+            _gravar_apps(dados)
+        CTX["log"](f"launcher: {menu['titulo']} {'oculto' if acao == 'ocultar' else 'visível'} (TV)")
+        return 200, {"ok": True, "msg": f"{menu['titulo']}: " + ("só em “Todos os apps”" if acao == "ocultar" else "de volta ao launcher")}
+    slug = next(a.get("repo") for a in _ler_apps()["apps"] if a.get("id") == app_id)
+    if acao == "restaurar":
+        r = atualizacoes.restaurar(slug, CTX["log"])
+        return 200, {"ok": True, "msg": f"{menu['titulo']}: versão {r['versao']} restaurada"}
+    if acao == "atualizar":
+        st, e = atualizacoes.instalar([slug], CTX["log"])
+        return (200, {"ok": True, "msg": "Atualizando…"}) if st == 200 else (st, {"erro": e.get("erro_acao", "não deu")})
+    atualizacoes.acao("verificar", {}, CTX["log"])
+    return 200, {"ok": True, "msg": "Procurando atualização…"}
+
+
 # --- logs / neighbours --------------------------------------------------------------------------------
 def logs(arquivo, desde):
     p = LOGS.get(arquivo)
@@ -559,6 +658,17 @@ def vizinhos():
     return {"vizinhos": itens, "tv_ip": cfg["rede"]["tv_ip"], "pc_ip": cfg["rede"]["pc_ip"]}
 
 
+def listar_repos():
+    """repos.listar() plus each repository's pending update (tools/atualizacoes.py) and the check's state."""
+    d = repos.listar()
+    e = atualizacoes.estado()
+    pend = {a["slug"]: a for a in e["disponiveis"]}
+    for r in d["repos"]:
+        r["atualizacao"] = pend.get(r["slug"])
+    d["atualizacoes"] = e
+    return d
+
+
 # --- dispatcher ---------------------------------------------------------------------------------------
 def tratar(metodo, caminho, query, corpo):
     """(status, dict). caminho = what follows /painel/api/."""
@@ -595,13 +705,19 @@ def tratar(metodo, caminho, query, corpo):
             return 200, vizinhos()
         if caminho == "repos":
             if metodo == "GET":
-                return 200, repos.listar()
+                return 200, listar_repos()
             r = repos.adicionar(dados.get("url"), CTX["log"])
-            return 200, dict(repos.listar(), ultimo=r, **listar_apps())
-        m = re.fullmatch(r"repos/([a-z0-9-]{1,63})/(atualizar|remover)", caminho)
+            return 200, dict(listar_repos(), ultimo=r, **listar_apps())
+        m = re.fullmatch(r"repos/([a-z0-9-]{1,63})/(atualizar|remover|restaurar)", caminho)
         if metodo == "POST" and m:
-            r = (repos.atualizar if m[2] == "atualizar" else repos.remover)(m[1], CTX["log"])
-            return 200, dict(repos.listar(), ultimo=r, **listar_apps())
+            fn = {"atualizar": repos.atualizar, "remover": repos.remover, "restaurar": atualizacoes.restaurar}[m[2]]
+            r = fn(m[1], CTX["log"])
+            return 200, dict(listar_repos(), ultimo=r, **listar_apps())
+        if metodo == "GET" and caminho == "atualizacoes":
+            return 200, atualizacoes.estado()
+        m = re.fullmatch(r"atualizacoes/([a-z]+)", caminho)
+        if metodo == "POST" and m:
+            return atualizacoes.acao(m[1], dados, CTX["log"])
     except repos.Erro as e:
         return 400, {"erro": str(e)}
     except SystemExit as e:                      # config.carregar refuses a broken openrange.json

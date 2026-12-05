@@ -23,11 +23,22 @@ kept in the profile (`~/.cache/openrange/navegador/perfil`).
 | Pages | arrows | move the yellow ring between the page's links and cards. Rows scroll with the ring. |
 | Pages | OK | open what the ring is on; on a text field, open the on-screen keyboard |
 | Pages | Back | the site's own Back; on the site's first page, return to the OpenRange launcher |
-| Video | OK | pause / resume at once (or "Pular abertura" while the site offers it) |
+| Video | OK | pause / resume at once. During an intro, recap or credits: skip it (see below) |
 | Video | ← / → | seek. The bar moves at once; the picture follows about 1 s later. |
 | Video | ↑ / ↓ | the player panel: pause, audio, subtitles, speed, autoplay, quality, next episode |
 | Video | red | the site's own player controls; red again (or Back) returns to the video |
 | Video | Back | hide the bar, then leave the video |
+
+**Skipping intros (Crunchyroll).** The site shows its own "Pular abertura" button for only a few seconds. OpenRange
+reads the episode's segments from Crunchyroll (`static.crunchyroll.com/skip-events/production/<id>.json`: intro,
+recap, credits, preview) and offers "OK: Pular…" for the whole segment. When a segment starts, the bar comes up with
+the orange pill above it, and both hide after 8 s without a key. Any key brings them back. While they are hidden, OK
+only shows them; while they are on screen, OK skips: it clicks the site's button while that is live, else seeks to
+the segment's end (for the credits, the end of the episode).
+
+**Time and length (Crunchyroll).** The bar's time and length come from the site's own timeline (`tempo()` in the
+adapter). After a pre-roll ad, the page's `<video>` reported only the buffered part as its duration (278 s of a 23:45
+episode), which also capped seeks.
 
 Leaving the app works like closing an app. Back on the first page, red outside a video, the Home button, or 60 s
 with no TV requests all close Firefox, its display and its sound output. The next start opens on the site's home.

@@ -133,8 +133,11 @@ Every field and limit is listed in [apps-repo.md](apps-repo.md).
    `https://github.com/<owner>/<repo>/tree/<branch>` instead. Then press **Adicionar**.
 3. The PC downloads the repository and checks the manifest. If the manifest has a problem, the panel says what's wrong.
    Otherwise the apps appear on the TV's launcher.
-4. When you push changes, users press **Atualizar** on your repository in the panel. OpenRange keeps the choices they
-   made: each app's section and order, and whether it is hidden. Apps removed from the manifest disappear.
+4. When you push changes, OpenRange notices: it checks GitHub when it starts and every 24 hours (users can change
+   the interval), and shows an update banner on the TV's launcher and in the panel. Users install it from either one,
+   or press **Atualizar para…** on your repository in the panel. OpenRange keeps the choices they made: each app's
+   section and order, and whether it is hidden. Apps removed from the manifest disappear. The version that was
+   installed before is kept, so users can go back to it (green key → **Opções** on the TV, **Editar** in the panel).
 5. Users can hide apps they don't use. Hidden apps stay reachable from the **+** tile at the end of the launcher's
    first row.
 

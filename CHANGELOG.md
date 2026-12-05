@@ -3,6 +3,18 @@
 Newest first. Dates are when the change reached `main`.
 
 ## 2026-12-05
+- **Updates for repository apps**: OpenRange checks GitHub when it starts and every 24 hours (configurable in the
+  control panel) and shows a banner at the top of the TV's launcher and of the panel: install now, remind tomorrow or
+  close. Updates install from the TV or the panel.
+- **Crunchyroll**: "Pular abertura" (and credits/recap) stays available for the whole segment, above the progress
+  bar; both hide after a few seconds without a key, and any key brings them back. Before, the button vanished after a
+  few seconds and left the progress bar stuck on screen. After one of Crunchyroll's own ads, the bar showed a wrong
+  length (a few minutes) and seeking stopped there: the time now comes from the site's own timeline.
+- **Rollback**: the version an update replaces is kept. Restore it on the TV with the green key on the app
+  (**Opções** → Restaurar versão…), in the panel under the app's **Editar**, or from the banner right after the update.
+- **Opções** on the TV (green key on an app): update, restore the previous version, look for an update now,
+  hide/show the app; on a store favorite, remove it from the favorites. The blue key (feature test) is gone from the
+  launcher.
 - Docs: new `docs/navegador.md` (sites through the PC: keys, how it works, adding a site, limits); the changelog
   moved from the README to this file; the Jellyfin client's README is in English.
 

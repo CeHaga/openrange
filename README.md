@@ -1,5 +1,7 @@
 # OpenRange
 
+![The OpenRange launcher on the TV](docs/imagens/launcher.png)
+
 Your own apps on a NetRange smart TV. OpenRange runs on a Linux PC on your home network and takes the place of the
 TV's app store (the NetRange portal): the store button opens a launcher you control, with a Jellyfin client, your own
 web apps and your favorite apps from the original store.
@@ -107,7 +109,9 @@ network and port changes need a restart.
 ## More apps from GitHub
 
 Apps for OpenRange can be published in any public GitHub repository. In the control panel, under **Apps →
-Repositórios de apps**, paste the repository's link and its apps join the launcher; **Atualizar** fetches new versions.
+Repositórios de apps**, paste the repository's link and its apps join the launcher. OpenRange checks for new versions
+when it starts and every 24 hours (configurable), shows a banner on the TV and in the panel, and keeps the previous
+version of each app so an update can be undone.
 Apps you don't use can be hidden, and they stay reachable from the **+** tile at the end of the launcher's first row.
 
 **Making your own apps:** see [docs/making-apps.md](docs/making-apps.md). It covers what the TV's browser can do, the

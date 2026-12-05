@@ -71,6 +71,7 @@ Object.defineProperty(w.HTMLImageElement.prototype, 'src', {
 w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
 w.HTMLMediaElement.prototype.load = function () {};
 w.scrollTo = () => {};
+w.OR_OSD_PULAR_MS = 300;                             // the bar + "Pular" hide after 8 s on the TV
 for (const f of ['/lib/tv.js', '/navegador/nav.js', '/lib/controle.js']) w.eval(fs.readFileSync(WWW + f, 'utf8'));
 
 const ultimoPost = (u) => { for (let i = postados.length - 1; i >= 0; i--) if (postados[i][0] === u) return postados[i][1]; return null; };
@@ -150,9 +151,26 @@ const teclasPostadas = () => postados.filter((p) => p[0] === '/api/nav/tecla').m
   await espera(30);
   ok(d.getElementById('osd-pular').textContent === 'OK: Pular abertura' && d.getElementById('osd').className === 'visivel',
      'botão Pular na página: a barra da TV mostra "OK: Pular abertura"');
+  const osd = d.getElementById('osd'), filhos = Array.from(osd.children).map((c) => c.id);
+  ok(filhos.indexOf('osd-pular') < filhos.indexOf('osd-linha'), 'a pílula Pular fica acima da barra (' + filhos.join(',') + ')');
+  // the site hides its own button after a few seconds; the page keeps reporting the segment: the TV hides bar + pill
+  // together after OR_OSD_PULAR_MS (300 ms here) without a key, and nothing stays on screen
+  responderEstado({ versao: 32, fase: 'pronto', modo: 'video', url: 'https://www.crunchyroll.com/pt-br/watch/X', pular: 'Pular abertura',
+                    video: { t: 141, dur: 1440, pausado: false, carregando: false, titulo: 'E1' } });
+  await espera(450);
+  ok(osd.className === '', 'sem tecla: barra e Pular somem juntos (' + osd.className + ')');
+  const nOk = teclasPostadas().filter((t) => t.tecla === 'ok').length;
   tecla(13);
   await espera(20);
-  ok((ultimoPost('/api/nav/tecla') || {}).tecla === 'ok', 'OK com "Pular" na tela vai para a página (ela clica Pular)');
+  ok(osd.className === 'visivel' && d.getElementById('osd-pular').className === 'visivel' &&
+     teclasPostadas().filter((t) => t.tecla === 'ok').length === nOk, 'OK com a barra escondida: mostra barra + Pular, não pula nem pausa');
+  tecla(13);
+  await espera(20);
+  ok((ultimoPost('/api/nav/tecla') || {}).tecla === 'ok', 'OK com "Pular" na tela vai para a página (ela clica Pular ou vai ao fim do trecho)');
+  responderEstado({ versao: 33, fase: 'pronto', modo: 'video', url: 'https://www.crunchyroll.com/pt-br/watch/X', pular: 'Pular abertura',
+                    video: { t: 142, dur: 1440, pausado: false, carregando: false, titulo: 'E1' } });
+  await espera(30);
+  ok(d.getElementById('osd-pular').className === '', 'logo depois de pular, um estado atrasado com Pular não traz a pílula de volta');
   // the TV's own panel: ↓ shows buttons (no frames, no page controls), the site's menus read from the page
   const qC = pedidos.filter((u) => u.indexOf('/api/nav/quadro') === 0).length, nTp = teclasPostadas().length;
   tecla(40);

@@ -23,10 +23,12 @@
   }
   function estadoVideo() {
     var v = videoPrincipal();
-    if (!v || !(v.duration > 30)) return null;
+    if (!v) return null;
+    var td = A.tempo ? A.tempo(v) : null, dur = td ? td.dur : v.duration;   // the site's own timeline, when it knows better
+    if (!(dur > 30)) return null;
     var r = v.getBoundingClientRect(), vista = innerWidth * innerHeight;
     return {
-      t: Math.round(v.currentTime * 10) / 10, dur: Math.round(v.duration), pausado: v.paused,
+      t: Math.round((td ? td.t : v.currentTime) * 10) / 10, dur: Math.round(dur), pausado: v.paused,
       tocando: !v.paused && v.readyState > 2, carregando: !v.paused && v.readyState < 3,
       area: r.width * r.height, grande: vista > 0 && r.width * r.height >= vista * 0.25 && innerWidth >= 400,
       titulo: A.tituloVideo ? A.tituloVideo() : ''
@@ -47,7 +49,8 @@
     if (!v) return { erro: 'sem vídeo' };
     if (c.tipo === 'pausar') v.pause();
     else if (c.tipo === 'seek') {
-      var t = Math.max(0, Math.min(+c.t, (v.duration || 1e9) - 1));
+      var td = A.tempo ? A.tempo(v) : null;
+      var t = Math.max(0, Math.min(+c.t, ((td ? td.dur : v.duration) || 1e9) - 1));
       // through the site's player when the adapter knows how: an MSE player whose <video> is moved behind its back
       // may never fetch the new position (Crunchyroll, back 100 s: stuck "seeking" for good, 2026-12-04)
       if (!(A.seek && A.seek(v, t))) v.currentTime = t;

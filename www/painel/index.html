@@ -49,6 +49,23 @@
   #recado.visivel { opacity: 1; } #recado.ruim { background: #3d1418; border-color: var(--vermelho); } #recado.ok { background: #12301b; border-color: var(--verde); }
   #faixa { display: none; background: #3a2a07; border: 1px solid var(--amarelo); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
   #faixa.visivel { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  /* update banner (tools/atualizacoes.py): same look as #faixa, in blue; green/red for the install's result */
+  #atu-faixa { display: none; gap: 12px; align-items: center; background: #0f2240; border: 1px solid #1f6feb; border-radius: 8px;
+               padding: 10px 12px 10px 14px; margin-bottom: 14px; }
+  #atu-faixa.visivel { display: flex; flex-wrap: wrap; }
+  #atu-faixa.feito { background: #12301b; border-color: var(--verde); } #atu-faixa.erro { background: #3d1418; border-color: var(--vermelho); }
+  #atu-faixa .icone { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #1f6feb; position: relative; }
+  #atu-faixa.feito .icone { background: #238636; } #atu-faixa.erro .icone { background: #b62324; }
+  #atu-faixa .icone::before { content: ''; position: absolute; left: 13px; top: 7px; width: 4px; height: 12px; background: #fff; border-radius: 2px; }
+  #atu-faixa .icone::after { content: ''; position: absolute; left: 10px; top: 11px; width: 7px; height: 7px; border: solid #fff;
+                             border-width: 0 4px 4px 0; border-radius: 1px; transform: rotate(45deg); }
+  #atu-faixa.instalando .icone { background: none; border: 4px solid var(--borda); border-top-color: var(--azul); animation: girar 1s linear infinite; }
+  #atu-faixa.instalando .icone::before, #atu-faixa.instalando .icone::after { display: none; }
+  @keyframes girar { to { transform: rotate(360deg); } }
+  #atu-faixa .texto { flex: 1; min-width: 220px; } #atu-faixa .texto b { display: block; }
+  #atu-faixa .texto span { color: var(--fraco); font-size: 14px; }
+  #atu-faixa .botoes { display: flex; gap: 8px; flex-wrap: wrap; }
+  .etiqueta.nova { color: var(--azul); border-color: #1f6feb; }
   #bloqueio { display: none; } body.bloqueado #bloqueio { display: block; } body.bloqueado main > section { display: none; }
   /* apps */
   .app { display: flex; gap: 14px; align-items: center; background: var(--cartao); border: 1px solid var(--borda); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
@@ -93,6 +110,8 @@
 </header>
 <main>
   <div id="bloqueio" class="cartao"><h3>Sem acesso</h3><p id="bloqueio-msg"></p></div>
+  <div id="atu-faixa" role="status"><div class="icone"></div><div class="texto"><b id="atu-titulo"></b><span id="atu-detalhe"></span></div>
+    <div class="botoes" id="atu-botoes"></div></div>
   <div id="faixa"><span>Uma mudança só vale depois de reiniciar o serviço.</span><button class="pri" data-acao="reiniciar">Reiniciar agora</button></div>
 
   <section id="aba-estado">
@@ -154,12 +173,22 @@
       <div class="acoes" style="margin:0"><input id="repo-url" placeholder="https://github.com/dono/repositorio" style="flex:1;min-width:240px">
         <button class="pri" data-acao="adicionar-repo">Adicionar</button>
         <button data-acao="instalar-nuvio" title="Baixa o último release oficial do Nuvio TV (NuvioMedia/NuvioTVSmart) e confere o SHA-256">Nuvio TV (oficial)</button></div>
+      <div class="acoes" style="margin:12px 0 0">
+        <label for="atu-intervalo" style="margin:0;font-size:15px;color:var(--texto)">Procurar atualizações</label>
+        <select id="atu-intervalo" style="width:auto">
+          <option value="6">a cada 6 horas</option><option value="12">a cada 12 horas</option><option value="24">a cada 24 horas</option>
+          <option value="48">a cada 2 dias</option><option value="168">a cada 7 dias</option></select>
+        <button class="mini" data-acao="verificar-atualizacoes">Verificar agora</button>
+        <span class="dica" id="atu-info" style="margin:0"></span></div>
+      <p class="dica" style="margin:4px 0 0">Também ao ligar o serviço. Antes de atualizar, a versão instalada fica guardada: “Restaurar…” a traz de volta.</p>
       <div id="lista-repos" style="margin-top:10px"></div>
     </div>
     <div class="acoes" style="margin:0 0 12px"><button class="pri" data-acao="novo-app">+ Novo app</button>
       <span class="dica" style="margin:0">Apps ocultos só aparecem em “Todos os apps”, o último bloco da primeira fileira do launcher.</span></div>
     <div class="cartao" id="editor">
       <h3 id="editor-titulo">Novo app</h3>
+      <div id="ed-versao" hidden style="margin:0 0 12px"><div class="linha" style="margin:0 0 6px"><span class="k">Versão</span><span id="ed-versao-texto"></span></div>
+        <div class="acoes" style="margin:0" id="ed-versao-botoes"></div></div>
       <div class="duas">
         <div><label for="ed-nome">Nome</label><input id="ed-nome" maxlength="60"></div>
         <div><label for="ed-secao">Seção no launcher</label><input id="ed-secao" maxlength="40" list="secoes"><datalist id="secoes"></datalist></div>

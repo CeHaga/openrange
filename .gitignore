@@ -21,3 +21,5 @@ config/icones/
 # apps installed from repositories by the control panel (tools/repos.py)
 apps-repos/
 config/repos.json
+# update check state (tools/atualizacoes.py)
+config/atualizacoes.json

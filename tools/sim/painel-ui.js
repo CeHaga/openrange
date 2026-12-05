@@ -8,7 +8,15 @@ const html = fs.readFileSync(WWW + '/painel/index.html', 'utf8').replace(/<scrip
 const dom = new JSDOM(html, { url: BASE + '/painel/#estado', pretendToBeVisual: true, runScripts: 'outside-only' });
 const w = dom.window, d = w.document;
 const erros = [];
-w.fetch = (u, o) => fetch(new URL(u, BASE + '/painel/'), o);          // node's fetch, same origin as the page
+// node's fetch, same origin as the page; GET atualizacoes answers FALSO_ATU while it is set (a pending update for the banner)
+const FALSO_ATU = { verificado: 1, verificando: false, erro: '', intervalo_h: 24, proxima: 0, adiado_ate: 0, mostrar: true, instalacao: null, agora: 2,
+                    disponiveis: [{ slug: 'nuviotv', nome: 'Nuvio TV', atual: '1.5.4', nova: '1.5.5', chave: '1.5.5' }] };
+let falsoAtu = FALSO_ATU;
+w.fetch = (u, o) => {
+  if (falsoAtu && /atualizacoes$/.test(u) && (!o || !o.method || o.method === 'GET'))
+    return Promise.resolve(new Response(JSON.stringify(falsoAtu), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  return fetch(new URL(u, BASE + '/painel/'), o);
+};
 w.confirm = () => true;
 w.addEventListener('error', (e) => erros.push('JS: ' + e.message));
 w.console.error = (...a) => erros.push('console: ' + a.join(' '));
@@ -31,6 +39,16 @@ const ok = (cond, msg) => { if (!cond) console.log('ERRO ui: ' + msg); return co
     ok(/minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(html), 'loja: colunas devem ter largura fixa (minmax(0, 1fr))');
     ok(/TV 127\.0\.0\.1/.test($('#resumo').textContent), 'resumo: ' + $('#resumo').textContent);
     console.log('## ui estado: ' + cartoes.join(' | ') + ' · ' + $('#resumo').textContent);
+
+    // update banner: shown on every tab, buttons wired to the real API
+    const botoesAtu = () => [...d.querySelectorAll('#atu-botoes button')].map((b) => b.textContent);
+    ok($('#atu-faixa').classList.contains('visivel') && $('#atu-titulo').textContent === 'Atualização disponível' &&
+       $('#atu-detalhe').textContent === 'Nuvio TV 1.5.4 → 1.5.5' && botoesAtu().join('|') === 'Instalar atualizações|Lembrar amanhã|Fechar',
+       'faixa de atualização: ' + $('#atu-faixa').className + ' · ' + $('#atu-titulo').textContent + ' · ' + botoesAtu());
+    falsoAtu = null;
+    clicar([...d.querySelectorAll('#atu-botoes button')].find((b) => b.textContent === 'Fechar')); await espera(400);
+    ok(!$('#atu-faixa').classList.contains('visivel'), 'faixa de atualização: Fechar devia esconder (resposta real do servidor)');
+    console.log('## ui faixa de atualização: ' + botoesAtu().length + ' botões depois de Fechar');
 
     await aba('passos');
     clicar('[data-acao="teste-dns"]'); await espera(800);
@@ -57,6 +75,8 @@ const ok = (cond, msg) => { if (!cond) console.log('ERRO ui: ' + msg); return co
     ok(/oculto/.test(linhaUi().querySelector('b').textContent) && [...linhaUi().querySelectorAll('button')].some((b) => b.textContent === 'Mostrar'),
        'apps: Ocultar devia marcar o app como oculto');
     ok(/Nenhum repositório/.test($('#lista-repos').textContent) && $('#repo-url'), 'apps: seção de repositórios vazia');
+    ok($('#atu-intervalo').value === '6' && /última verificação/.test($('#atu-info').textContent),
+       'apps: intervalo/estado das atualizações (' + $('#atu-intervalo').value + ' · ' + $('#atu-info').textContent + ')');
     const remover = linhaUi().querySelector('.perigo');
     clicar(remover); await espera(600);
     ok(d.querySelectorAll('#lista-apps .app').length === antes, 'apps: remover');

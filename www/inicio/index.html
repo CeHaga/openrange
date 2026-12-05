@@ -34,16 +34,55 @@
   #descricao { font-size: 20px; height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ajuda { font-size: 17px; color: #768390; margin-top: 6px; }
   #ajuda b { color: #adbac7; font-weight: 500; margin-right: 18px; }
+  /* update banner (tools/atualizacoes.py): a card like the tiles, between the header and the rows */
+  #atualizacoes { margin: 0 64px 10px; padding: 14px 18px 14px 16px; border-radius: 10px; background: #1c2128;
+                  border: 1px solid #2d333b; border-left: 5px solid #539bf5; display: -webkit-flex; display: flex;
+                  -webkit-align-items: center; align-items: center; }
+  #atualizacoes.erro { border-left-color: #e5534b; } #atualizacoes.feito { border-left-color: #57ab5a; }
+  #atualizacoes .icone { -webkit-flex: none; flex: none; width: 48px; height: 48px; border-radius: 50%; background: #316dca;
+                         position: relative; margin-right: 18px; }
+  #atualizacoes.erro .icone { background: #b62324; } #atualizacoes.feito .icone { background: #347d39; }
+  #atualizacoes .icone:before { content: ''; position: absolute; left: 21px; top: 10px; width: 6px; height: 20px;
+                                background: #fff; border-radius: 3px; }
+  #atualizacoes .icone:after { content: ''; position: absolute; left: 16px; top: 18px; width: 12px; height: 12px;
+                               border: solid #fff; border-width: 0 6px 6px 0; border-radius: 2px;
+                               -webkit-transform: rotate(45deg); transform: rotate(45deg); }
+  #atualizacoes.instalando .icone:before, #atualizacoes.instalando .icone:after { display: none; }
+  #atualizacoes.instalando .icone { background: transparent; border: 5px solid #2d333b; border-top-color: #539bf5;
+                                    -webkit-animation: girar 1s linear infinite; animation: girar 1s linear infinite; }
+  @-webkit-keyframes girar { to { -webkit-transform: rotate(360deg); } }
+  @keyframes girar { to { transform: rotate(360deg); } }
+  #atualizacoes .texto { -webkit-flex: 1; flex: 1; min-width: 0; }
+  #atualizacoes .titulo { font-size: 22px; font-weight: 600; }
+  #atualizacoes .detalhe { font-size: 18px; color: #9aa4b1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #atualizacoes .botao { -webkit-flex: none; flex: none; margin-left: 14px; padding: 9px 22px; border-radius: 8px;
+                         background: #2d333b; color: #e8eaed; font-size: 20px; white-space: nowrap; cursor: pointer; }
+  #atualizacoes .botao.pri { background: #316dca; color: #fff; }
+  /* "Opções" (green key on an app): a card over the dimmed launcher, items like the banner's buttons */
+  #opcoes { position: fixed; left: 0; top: 0; right: 0; bottom: 84px; z-index: 50; background: rgba(8,10,14,.72);
+            display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
+            -webkit-justify-content: center; justify-content: center; }
+  #opcoes .caixa { width: 560px; padding: 22px 22px 14px; border-radius: 12px; background: #1c2128; border: 1px solid #2d333b;
+                   box-shadow: 0 16px 48px rgba(0,0,0,.6); }
+  #opcoes .cabeca { padding: 0 6px 14px; margin-bottom: 12px; border-bottom: 1px solid #2d333b; }
+  #opcoes .cabeca .titulo { font-size: 26px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #opcoes .cabeca .detalhe { font-size: 18px; color: #9aa4b1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #opcoes .opcao { margin: 0 0 8px; padding: 12px 18px; border-radius: 8px; background: #2d333b; font-size: 21px; cursor: pointer; }
+  #opcoes .opcao.foco { background: #316dca; color: #fff; -webkit-transform: none; transform: none; box-shadow: 0 0 0 3px #fff; }
+  #opcoes .opcao.desativado { background: transparent; color: #768390; border: 1px dashed #2d333b; }
 </style>
 </head>
 <body>
 <div id="topo"><h1><span>Open</span>Range</h1><div><span id="relogio">--:--</span><span id="data"></span></div></div>
+<div id="atualizacoes" style="display:none"></div>
 <div id="secoes"><p class="vazio">carregando…</p></div>
 <div id="todos" style="display:none; padding: 0 64px 120px"><h2>Todos os apps</h2><div class="fileira"></div></div>
 <div id="rodape">
   <div id="descricao"></div>
-  <div id="ajuda"><b>OK abre</b><b>Voltar sai</b><b><span class="tecla-cor vermelho"></span>recarregar</b><b><span class="tecla-cor azul"></span>teste de recursos</b></div>
+  <div id="ajuda"><b>OK abre</b><b><span class="tecla-cor verde"></span>opções</b><b><span class="tecla-cor vermelho"></span>recarregar</b><b>Voltar sai</b></div>
 </div>
+<div id="opcoes" style="display:none"><div class="caixa"><div class="cabeca"><div class="titulo"></div><div class="detalhe"></div></div>
+  <div class="itens"></div></div></div>
 <script src="/lib/tv.js"></script>
 <script src="inicio.js"></script>
 </body>

@@ -33,6 +33,26 @@ TV home screen — are kept); **Remover** takes the repository and its apps away
 
 Limits: 50 apps, 60 MB download, 200 MB unpacked, 8000 files. Symbolic links and files starting with `.` are not served.
 
+## Updates and rollback
+
+OpenRange checks every repository when it starts and then every 24 hours (**Procurar atualizações** in the panel
+changes the interval). It compares the latest commit of the branch with the commit that was installed; for Nuvio TV,
+the latest release with the installed one. When something is newer, a banner appears at the top of the TV's launcher
+and of the control panel, with **Instalar**, **Lembrar amanhã** (hides it for 24 hours) and **Fechar** (hides it until
+an even newer version shows up). The choice applies to both places.
+
+Before an update replaces a repository, the installed version is kept. To bring it back:
+- on the TV: select the app in the launcher, press the **green** key (**Opções**) → **Restaurar versão …** (or
+  **Desfazer** on the banner right after an update);
+- in the panel: **Editar** on the app, or **Restaurar…** on the repository.
+
+Restoring again goes forward to the newer one. The TV's **Opções** menu also offers **Atualizar para …** (when an
+update is known), **Procurar atualização agora** and **Ocultar/Mostrar no launcher**; on a store favorite,
+**Tirar dos favoritos**.
+The banner doesn't come back for the version that was undone, but the panel still lists it as available.
+
+GitHub allows 60 checks per hour without an account, which is one per repository per check.
+
 ## How apps are served
 
 A `folder` app is served at `http://<owner>-<repo>.apps.openrange.lan/<folder>/`. OpenRange's DNS answers
