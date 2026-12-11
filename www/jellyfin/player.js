@@ -160,7 +160,8 @@
     });
     if (e.filtrado) {
       embutidasDe(e.ms).forEach(function (s, k) {
-        if (s.IsTextSubtitleStream === false) return;
+        // one the server already extracts (DeliveryUrl) comes whole from it, not cue by cue as the file streams
+        if (s.IsTextSubtitleStream === false || e.trilhas[s.Index]) return;
         e.trilhas[s.Index] = { url: '/api/video/legenda?u=' + encodeURIComponent(original) + '&leg=' + k, cues: [], estado: '', progressiva: true };
       });
     }
@@ -334,8 +335,10 @@
     return !!(audio && /^(dts|truehd|mlp|vorbis|pcm)/i.test(audio.Codec || ''));
   }
   // Subtitles inside the file, in file order (= the order of the MKV's subtitle tracks).
+  // Jellyfin (seen on 12.4) hands out embedded *text* subtitles with DeliveryMethod External (it extracts
+  // them, DeliveryUrl …/Stream.vtt) but IsExternal false: they are still inside the MKV, and the TV still draws one.
   function embutidasDe(ms) {
-    return (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle' && !s.IsExternal && s.DeliveryMethod !== 'External'; })
+    return (ms.MediaStreams || []).filter(function (s) { return s.Type === 'Subtitle' && !s.IsExternal; })
                                   .sort(function (a, b) { return a.Index - b.Index; });
   }
   // The TV's player draws a MKV's embedded default subtitle by itself (with its own font) and lets no page turn it
