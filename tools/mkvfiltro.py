@@ -573,7 +573,11 @@ def preparar(url, manter, log=print, audio=-1):
     chave = (url, manter, audio)
     with _trava:
         c = _cache.get(chave)
-        if c and time.time() - c[2] < VALIDADE:
+        # _falas keeps fewer videos than _cache: a cached video whose subtitle state was dropped is prepared again,
+        # otherwise its cues are never read and the page shows no subtitle when the user goes back to it
+        if c and time.time() - c[2] < VALIDADE and (not c[1] or url in _falas):
+            if url in _falas:
+                _falas.move_to_end(url)
             return c[0], c[1]
     final, mapa = url, {}
     try:
