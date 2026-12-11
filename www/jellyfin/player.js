@@ -430,6 +430,9 @@
     oEstado.textContent = 'preparando…';
     osd.className = 'visivel';
     painel.className = '';
+    // the server only applies AudioStreamIndex/SubtitleStreamIndex when MediaSourceId names the source
+    // (MediaInfoHelper.SetDeviceSpecificData); without it the choice was ignored and its default used.
+    function fonteDe(it) { return it.MediaSources && it.MediaSources[0] ? it.MediaSources[0].Id : it.Id; }
     // The full item (chapters, trickplay) comes along; queue/next-episode items arrive trimmed.
     var completo = item.Chapters && item.MediaSources ? Promise.resolve(item)
       : jf.api('GET', '/Items/' + item.Id, { userId: jf.sessao.userId }).then(null, function () { return item; });
@@ -437,7 +440,7 @@
     var config = jf.configUsuario ? null : jf.api('GET', '/Users/Me').then(function (u) { jf.configUsuario = (u && u.Configuration) || {}; },
                                                                          function () { jf.configUsuario = {}; });
     Promise.all([jf.playbackInfo(item.Id, { audio: opcoes.audio, legenda: opcoes.legenda, semDireto: opcoes.semDireto,
-                                            bitrate: opcoes.bitrate, fonte: opcoes.mediaSourceId }), completo, config]).then(function (rs) {
+                                            bitrate: opcoes.bitrate, fonte: opcoes.mediaSourceId || fonteDe(item) }), completo, config]).then(function (rs) {
       var r = rs[0];
       item = rs[1] || item;
       if (r.ErrorCode) throw new Error('servidor recusou: ' + r.ErrorCode);
